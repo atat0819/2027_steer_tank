@@ -1,0 +1,56 @@
+user/core/Alg/Basic/alg_basic.cpp: In function 'uint8_t Basic_Math_Sum_8(const uint8_t*, uint32_t)':
+user/core/Alg/Basic/alg_basic.cpp:144:23: warning: comparison of integer expressions of different signedness: 'int' and 'uint32_t' {aka 'unsigned int'} [-Wsign-compare]
+  144 |     for (int i = 0; i < Length; i++)
+      |                     ~~^~~~~~~~
+user/core/Alg/Basic/alg_basic.cpp: In function 'uint16_t Basic_Math_Sum_16(const uint16_t*, uint32_t)':
+user/core/Alg/Basic/alg_basic.cpp:161:23: warning: comparison of integer expressions of different signedness: 'int' and 'uint32_t' {aka 'unsigned int'} [-Wsign-compare]
+  161 |     for (int i = 0; i < Length; i++)
+      |                     ~~^~~~~~~~
+user/core/Alg/Basic/alg_basic.cpp: In function 'uint32_t Basic_Math_Sum_32(const uint32_t*, uint32_t)':
+user/core/Alg/Basic/alg_basic.cpp:178:23: warning: comparison of integer expressions of different signedness: 'int' and 'uint32_t' {aka 'unsigned int'} [-Wsign-compare]
+  178 |     for (int i = 0; i < Length; i++)
+      |                     ~~^~~~~~~~
+user/core/Alg/Basic/alg_basic.cpp: In function 'bool Basic_Math_Is_Invalid_Float(float)':
+user/core/Alg/Basic/alg_basic.cpp:244:22: warning: dereferencing type-punned pointer will break strict-aliasing rules [-Wstrict-aliasing]
+  244 |     uint32_t exp = (*(uint32_t *) (&x) >> 23) & 0xff;
+      |                      ^~~~~~~~~~~~~~~~~
+user/core/Alg/Basic/alg_basic.cpp:245:23: warning: dereferencing type-punned pointer will break strict-aliasing rules [-Wstrict-aliasing]
+  245 |     uint32_t frac = (*(uint32_t *) (&x) & 0x7fffff);
+      |                       ^~~~~~~~~~~~~~~~~
+PASS negative-X axis-angle reconstruction
+PASS initialization and SI units
+PASS 1000Hz/800Hz timing and constant rotation
+PASS 2000Hz/1600Hz timing and constant rotation
+PASS stale timestamps, invalid data and gap recovery
+PASS correction normalization, covariance and degenerate inverse
+PASS bounded pending storage and split prediction
+PASS 1000Hz/800Hz ten-second mixed-axis rotation and covariance stability
+PASS 2000Hz/1600Hz ten-second mixed-axis rotation and covariance stability
+All BMI088 portable EKF tests passed.
+user/core/Alg/Basic/alg_basic.cpp: In function 'uint8_t Basic_Math_Sum_8(const uint8_t*, uint32_t)':
+user/core/Alg/Basic/alg_basic.cpp:144:23: warning: comparison of integer expressions of different signedness: 'int' and 'uint32_t' {aka 'unsigned int'} [-Wsign-compare]
+  144 |     for (int i = 0; i < Length; i++)
+      |                     ~~^~~~~~~~
+user/core/Alg/Basic/alg_basic.cpp: In function 'uint16_t Basic_Math_Sum_16(const uint16_t*, uint32_t)':
+user/core/Alg/Basic/alg_basic.cpp:161:23: warning: comparison of integer expressions of different signedness: 'int' and 'uint32_t' {aka 'unsigned int'} [-Wsign-compare]
+  161 |     for (int i = 0; i < Length; i++)
+      |                     ~~^~~~~~~~
+user/core/Alg/Basic/alg_basic.cpp: In function 'uint32_t Basic_Math_Sum_32(const uint32_t*, uint32_t)':
+user/core/Alg/Basic/alg_basic.cpp:178:23: warning: comparison of integer expressions of different signedness: 'int' and 'uint32_t' {aka 'unsigned int'} [-Wsign-compare]
+  178 |     for (int i = 0; i < Length; i++)
+      |                     ~~^~~~~~~~
+user/core/Alg/Basic/alg_basic.cpp: In function 'bool Basic_Math_Is_Invalid_Float(float)':
+user/core/Alg/Basic/alg_basic.cpp:244:22: warning: dereferencing type-punned pointer will break strict-aliasing rules [-Wstrict-aliasing]
+  244 |     uint32_t exp = (*(uint32_t *) (&x) >> 23) & 0xff;
+      |                      ^~~~~~~~~~~~~~~~~
+user/core/Alg/Basic/alg_basic.cpp:245:23: warning: dereferencing type-punned pointer will break strict-aliasing rules [-Wstrict-aliasing]
+  245 |     uint32_t frac = (*(uint32_t *) (&x) & 0x7fffff);
+      |                       ^~~~~~~~~~~~~~~~~
+PASS board gyro bias, neutral accel, single application and biased rotation
+PASS board gyro calibration, neutral accel, stationary and rotation integration
+PASS full-rate fit, held-out drift, wrap, cancel, temperature, motion and gaps
+PASS BMI088 static_calibration regressions
+PASS BMI088 voltage regressions
+PASS BMI088 driver regressions
+PASS BMI088 platform regressions
+All BMI088 host regressions passed.
