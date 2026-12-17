@@ -7,7 +7,6 @@
 #include "cmsis_os.h"
 #include "../user/core/BSP/RemoteControl/DT7.hpp"
 #include "../user/core/BSP/IMU/HI12_imu.hpp"
-#include "../user/core/BSP/version/vision_communication.hpp"
 #include "../communication_between_boards/boards_communication_uart_485.hpp"
 
 
@@ -51,7 +50,6 @@ extern BSP::REMOTE_CONTROL::RemoteController remoteController;
 
 }
 
-extern BSP::Vision::VisionCommunicator vision_comm;
 extern BSP::IMU::HI12_float imu;
 #endif
 

@@ -1,4 +1,5 @@
 #include "transfer_image_task.hpp"
+#include "watchdog_heartbeat.h"
 #include "remote_task.hpp"
 #include "can_send_task.hpp"
 #include "../fsm/motor_recovery_fsm.hpp"
@@ -151,6 +152,7 @@ extern "C" void transfer_image_task(void *argument)
             dm3510_motor.ctrl_Mit(1, 0, 0, 0, 0,
                                  drive_status == 1U ? torque_command : 0.0f);
 
+        Watchdog_RecordHeartbeat(WATCHDOG_TASK_TRANSFER_IMAGE);
         osDelay(5);
     }
 }

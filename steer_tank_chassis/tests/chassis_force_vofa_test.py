@@ -35,7 +35,7 @@ host=r'''
 #include <cmath>
 #include <cstdint>
 #include <cstring>
-float steer_angle[4]={},steer_target[4]={},steer_speed[4]={},steer_speed_target[4]={},steer_current_output[4]={};
+float steer_angle[4]={},steer_target[4]={},steer_speed[4]={},steer_speed_target[4]={},steer_voltage_raw[4]={};
 int critical=0;
 #define taskENTER_CRITICAL() (++critical)
 #define taskEXIT_CRITICAL() (--critical)
@@ -52,11 +52,11 @@ void sample(bool force_control_active,bool wheel_feedback_valid,float delta=0) {
     if(force_control_active) {
         steer_target[0]=.75f+delta;
         steer_speed_target[0]=1.5f;
-        steer_current_output[0]=1.2f;
+        steer_voltage_raw[0]=1200.0f;
     } else {
         std::memcpy(steer_target,steer_angle,sizeof(steer_target));
         std::memset(steer_speed_target,0,sizeof(steer_speed_target));
-        std::memset(steer_current_output,0,sizeof(steer_current_output));
+        std::memset(steer_voltage_raw,0,sizeof(steer_voltage_raw));
     }
 '''+publish+r'''
     assert(critical==0);
@@ -74,7 +74,7 @@ int main() {
     hUsbDeviceHS.pClassData=&cdc;
     steer_angle[0]=.25f;steer_speed[0]=.8f;
     sample(true,true);assert(sends==1&&length==28);
-    const float expected[6]={.75f,.25f,.50f,1.5f,.8f,1.2f};
+    const float expected[6]={.75f,.25f,.50f,1.5f,.8f,1200.0f};
     for(unsigned i=0;i<6;++i) near(channel(i),expected[i]);
     const uint8_t tail[4]={0,0,0x80,0x7f};assert(std::memcmp(active+24,tail,4)==0);
     uint8_t saved[28];std::memcpy(saved,active,28);

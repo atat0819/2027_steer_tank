@@ -9,7 +9,7 @@
  * Pitch 仅使用编码器反馈；角为 rad、速度为 rad/s、力矩为 N*m。
  * Pitch 目标、反馈和机械限位使用同一原始电机编码器参考系。
  * 编码器到边界后向外目标收回到当前控制角，全部补偿叠加后再拦截向外力矩。
- * 本任务更新 Pitch 云台 FSM；摩擦轮、拨弹控制由其他任务中的对应 FSM 负责。
+ * 本任务更新 Pitch 云台 FSM。
  */
 #include "can_send_task.hpp"
 #include "watchdog_heartbeat.h"
@@ -23,8 +23,12 @@
 #include "usbd_cdc_if.h"
 #include "../feeder_fsm/gimbal_fsm.hpp"
 #include "../feeder_fsm/yaw_fsm.hpp"
+#include "../feeder_fsm/imu_feedback_fsm.hpp"
 #include "../feeder_fsm/motor_recovery_fsm.hpp"
+#include "imu_task.hpp"
 #include "../communication_between_boards/input_dispatcher.hpp"
+#include "../communication_between_boards/vision_target.hpp"
+#include "../YAW_Auto_Controller-main/yaw_auto_lqr_eso_controller.h"
 #include "../user/core/Alg/Feedforward/Feedforward.hpp"
 #include "../user/core/HAL/UART/uart_hal.hpp"
 #include "../user/core/BSP/Motor/DM/DmMotor.hpp"
@@ -45,6 +49,7 @@ constexpr float PITCH_REMOTE_ANGLE_MIT_KD = 1.3f; // 遥控器角度双环的 MI
 constexpr float PITCH_REMOTE_SPEED_MIT_KD = 1.3f; // 遥控器单速度环的 MIT 速度反馈增益
 constexpr float PITCH_KEYMOUSE_MIT_KD = 1.3f; // 键鼠 MIT 速度反馈增益，独立调节
 constexpr float PITCH_ENCODER_HORIZONTAL_RAD = 46.7f * DEG_TO_RAD; // 实测水平时 ID8 原始编码器角
+constexpr float PITCH_IMU_SIGN = 1.0f; // BMI088 Pitch 与编码器正方向关系（同向 +1.0f）
 
 // 编码器度数和配置中的角度数值，进入控制计算前统一转换为弧度。
 float DegreesToRadians(float value)
@@ -93,17 +98,30 @@ RemoteData_t RemoteData;
 
 
 float pitch_target_angle = 0.0f; // 目标角(rad)；此处为原有初值，启动时由编码器和 FSM 覆盖
-float pitch_current_angle = 0.0f; // Pitch 原始编码器反馈角(rad)
+float pitch_current_angle = 0.0f; // Pitch 当前控制反馈角(rad)
 
 float pitch_target_speed = 0.0f; // 目标角速度(rad/s)：角度分支由外环 PID 产生
-float pitch_current_speed = 0.0f; // Pitch 电机反馈角速度(rad/s)
+float pitch_current_speed = 0.0f; // Pitch 当前控制反馈角速度(rad/s)
+
+ImuFeedbackFSM pitch_imu_feedback_fsm;
+bool pitch_using_encoder = true;
+YawAutoLqrEso_t pitch_vision_lqr = {};
+YawAutoLqrEsoOutput_t pitch_vision_lqr_output = {};
+// Pitch 视觉 LQR-ESO：j=0/eso=0 待辨识，k_theta=35, k_omega=1.3, 软限 10 N*m, 斜率 120 N*m/s
+YawAutoLqrEsoConfig_t pitch_vision_lqr_cfg = {
+    0.0f, 0.0f, 35.0f, 1.3f, 0.0f, 0.5f, 0.0f, 0.05f, 0.0f, 0.0f, 4.0f, 0.0f,
+    0.0f, 0.0f, 2.0f, 0.1f, 0.0f, 10.0f, -J4340_TORQUE_LIMIT_NM, J4340_TORQUE_LIMIT_NM,
+    120.0f, 0U, 0U, 1U
+};
+float pitch_vision_vel_ref = 0.0f;
+float pitch_vision_acc_ref = 0.0f;
 
 
 
 
 
 
-BSP::Motor::DM::J4310<1> yaw_motor(
+BSP::Motor::DM::J4340<1> yaw_motor(
     0,{7},{7},HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
 static volatile uint8_t yaw_drive_status = 0U;
 static Yaw_FSM yaw_fsm;
@@ -163,6 +181,10 @@ static void ResetPitchControlState()
     pitch_target_speed = 0.0f;
     pitch_remote_angle_encoder_pid.reset();
     pitch_keymouse_angle_encoder_pid.reset();
+    YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
+    pitch_vision_lqr_output = {};
+    pitch_vision_vel_ref = 0.0f;
+    pitch_vision_acc_ref = 0.0f;
 }
 
 static void ResetYawControlState()
@@ -235,7 +257,7 @@ static uint16_t startup_protect = 0; // 遥控有效且 Pitch 在线时累计的
 	HAL::FDCAN::get_fdcan_bus_instance(); // 触发 FDCAN bus 初始化：HAL_FDCAN_Start + 激活中断通知
 	    auto &fdcan1 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
         auto &fdcan2 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
-    // FDCAN1：Pitch ID8、Yaw ID7；FDCAN2：摩擦轮。
+    // FDCAN1：Pitch ID8、Yaw ID7。
 
 
     fdcan1.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
@@ -250,7 +272,6 @@ static uint16_t startup_protect = 0; // 遥控有效且 Pitch 在线时累计的
         {
             yaw_motor.Parse(frame);
             yaw_drive_status = frame.data[0] >> 4;
-            Gimbal485_UpdateYawFromISR(yaw_motor.getAngleDeg(1));
         }
     });
 
@@ -486,6 +507,18 @@ vTaskDelay(500); // 等电机上电完成
  // tick 用于分频发送和周期任务调度。
  can2_tick++;/************************************************************************************** */
 
+  BMI088_State pitch_imu_state{};
+  const bool pitch_imu_online = BMI088_GetState(&pitch_imu_state) != 0U;
+  const ImuFeedbackFSM::Sample pitch_imu_sample = {
+      0.0f, PITCH_IMU_SIGN * pitch_imu_state.euler_rad[1],
+      0.0f, PITCH_IMU_SIGN * pitch_imu_state.gyro_cal_rad_s[1]
+  };
+  const bool pitch_feedback_source_changed =
+      pitch_imu_feedback_fsm.Update(pitch_imu_online, pitch_imu_sample, HAL_GetTick());
+  pitch_using_encoder = pitch_imu_feedback_fsm.UsingEncoder();
+  pitch_current_angle = pitch_using_encoder ? dm4340_state[1].angle_rad : pitch_imu_sample.pitch_rad;
+  pitch_current_speed = dm4340_state[1].velocity_rads;
+
 /************************************************************************************** */
   const bool pitch_motor_ready = UpdateMotorEnable(pitch_motor, pitch_recovery_fsm, pitch_motor_online,
                                                    pitch_status, HAL_GetTick(), pitch_was_ready);
@@ -504,6 +537,13 @@ vTaskDelay(500); // 等电机上电完成
   }
   remote_was_offline = false;
 
+  if (pitch_motor_ready && pitch_feedback_source_changed)
+  {
+      pitch_gimbal_fsm.ReAnchor(pitch_current_angle);
+      ResetPitchControlState();
+      mouse_delta_y = 0;
+  }
+
 /************************************************************************************** */
 //判断为何种模式
 
@@ -521,8 +561,15 @@ else
     /************************************************************************************* */
     // FSM 内部自行判断模式：传入原始输入，FSM 根据 s1/s2/键鼠 自行决定
     // 遥控双下为 STOP；其他档位沿用 FSM 的角度/速度映射。
-    // 纯编码器模式禁止视觉接管，防止使用原 IMU 绝对角目标。
-    // 角度模式累加摇杆/鼠标位移，切模式或输入源时按编码器角重新锚定。
+    // 视觉模式仅在 BMI088 健康且 vision_target 有效/新鲜时允许进入，由 YawAutoLqrEso 执行纯力矩控制。
+    BSP::Vision::VisionTarget::Snapshot pitch_vision_snapshot{};
+    taskENTER_CRITICAL();
+    pitch_vision_snapshot = vision_target.GetSnapshot();
+    taskEXIT_CRITICAL();
+    const bool pitch_vision_valid = !pitch_using_encoder && pitch_vision_snapshot.valid;
+    pitch_vision_vel_ref = pitch_vision_valid ? PITCH_IMU_SIGN * pitch_vision_snapshot.pitch_velocity : 0.0f;
+    pitch_vision_acc_ref = pitch_vision_valid ? PITCH_IMU_SIGN * pitch_vision_snapshot.pitch_acceleration : 0.0f;
+
     Struct_Gimbal_Input pitch_input = {};
     pitch_input.s1       = remote_input.s1;
     pitch_input.s2       = remote_input.s2;
@@ -533,8 +580,9 @@ else
     pitch_input.mouse_dx = remote_input.mouse_x;
     pitch_input.mouse_dy = remote_input.mouse_y;
     pitch_input.mouse_right_held = input_dispatcher.IsVisionMode();
-    pitch_input.vision_ready = false;
-    pitch_input.vision_fresh = false;
+    pitch_input.vision_ready = pitch_vision_valid;
+    pitch_input.vision_fresh = pitch_vision_snapshot.fresh;
+    pitch_input.vision_angle = PITCH_IMU_SIGN * pitch_vision_snapshot.pitch_angle;
     if (!pitch_motor_ready)
     {
         pitch_input = {};
@@ -548,7 +596,7 @@ else
 // 第一个角用于与 min/max 比较；第二个角用于收回向外目标。
 // 到机械边界且目标仍向外时，收回到当前控制角；最终再拦截向外力矩。
 if (pitch_motor_online)
-    pitch_gimbal_fsm.Update_Angle_Limit(pitch_current_angle, pitch_current_angle);
+    pitch_gimbal_fsm.Update_Angle_Limit(dm4340_state[1].angle_rad, pitch_current_angle);
 const uint8_t pitch_mode_changed = pitch_gimbal_fsm.Take_Mode_Changed_Flag();
 const uint8_t pitch_limit_reset = pitch_gimbal_fsm.Take_Limit_Reset_Flag();
 
@@ -558,10 +606,31 @@ if (pitch_mode_changed != 0U || pitch_limit_reset != 0U)
 {
     pitch_remote_angle_encoder_pid.reset();
     pitch_keymouse_angle_encoder_pid.reset();
+    YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
 }
 
 // 完成目标保护后再取目标，确保 PID 不使用已被 FSM 撤回的向外目标。
 pitch_target_angle = pitch_gimbal_fsm.Get_Target_Angle();
+const bool pitch_in_vision =
+    !pitch_using_encoder && pitch_gimbal_fsm.Get_Now_Status_Serial() == GIMBAL_STATUS_VISION;
+if (pitch_in_vision && pitch_mode_changed == 0U && pitch_limit_reset == 0U)
+{
+    pitch_current_speed = pitch_imu_sample.pitch_speed_rad_s;
+    const bool at_min = pitch_gimbal_fsm_config.limit_angle != 0U &&
+                        dm4340_state[1].angle_rad <= pitch_gimbal_fsm_config.min_angle;
+    const bool at_max = pitch_gimbal_fsm_config.limit_angle != 0U &&
+                        dm4340_state[1].angle_rad >= pitch_gimbal_fsm_config.max_angle;
+    if ((at_min && pitch_vision_vel_ref < 0.0f) || (at_max && pitch_vision_vel_ref > 0.0f))
+        pitch_vision_vel_ref = 0.0f;
+    if ((at_min && pitch_vision_acc_ref < 0.0f) || (at_max && pitch_vision_acc_ref > 0.0f))
+        pitch_vision_acc_ref = 0.0f;
+}
+else
+{
+    if (pitch_in_vision) pitch_current_speed = pitch_imu_sample.pitch_speed_rad_s;
+    pitch_vision_vel_ref = 0.0f;
+    pitch_vision_acc_ref = 0.0f;
+}
 
 pitch_error = pitch_target_angle - pitch_current_angle;
 // 目标和选定反馈均为弧度，将 Pitch 误差归一化到 [-pi, pi]。
@@ -569,9 +638,10 @@ while (pitch_error > kPi)  pitch_error -= kTwoPi;
 while (pitch_error < -kPi) pitch_error += kTwoPi;
 
 /********************************************************************************* */
- // 重力补偿按编码器换算水平角：扣除实测水平零点。
- // 以标定时底盘姿态为基准，无法感知底盘后续倾斜；保留原补偿参数。
- const float pitch_gravity_angle = pitch_current_angle - PITCH_ENCODER_HORIZONTAL_RAD;
+ // 重力补偿按当前生效参考系计算水平角：IMU 模式下 0 rad 即水平，回退编码器时扣除实测水平零点。
+ const float pitch_gravity_angle = pitch_using_encoder
+     ? (dm4340_state[1].angle_rad - PITCH_ENCODER_HORIZONTAL_RAD)
+     : pitch_current_angle;
  pitch_gravity_ff.GravityFeedforward(pitch_gravity_angle);
  const float pitch_gravity_output = pitch_gravity_ff.getFeedforward();
  float pitch_mit_kd = 0.0f;
@@ -583,6 +653,8 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
     pitch_control_output = 0.0f;
     pitch_remote_angle_encoder_pid.reset();
     pitch_keymouse_angle_encoder_pid.reset();
+    YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
+    pitch_vision_lqr_output = {};
 }
  // 角度模式：主控角度 PID 给目标速度，电机 MIT 内部计算速度纠偏力矩。
  else if (pitch_gimbal_fsm.Get_Control_Type() == GIMBAL_CONTROL_ANGLE)
@@ -600,6 +672,30 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
     pitch_mit_kd = PITCH_REMOTE_SPEED_MIT_KD;
     pitch_feedforward = pitch_gravity_output;
 }
+ if (!pitch_using_encoder && pitch_gimbal_fsm.Get_Now_Status_Serial() == GIMBAL_STATUS_VISION)
+{
+    const YawAutoLqrEsoFeedback_t lqr_fb = {
+        pitch_current_angle,
+        pitch_current_speed,
+        dm4340_state[1].torque_nm,
+        1U
+    };
+    const YawAutoLqrEsoReference_t lqr_ref = {
+        pitch_current_angle + pitch_error,
+        pitch_vision_vel_ref,
+        pitch_vision_acc_ref
+    };
+    YawAutoLqrEso_Calc(&pitch_vision_lqr, &pitch_vision_lqr_cfg, &lqr_fb, &lqr_ref,
+                       0.001f, &pitch_vision_lqr_output);
+    pitch_target_speed = pitch_vision_vel_ref;
+    pitch_mit_kd = 0.0f;
+    pitch_feedforward = pitch_vision_lqr_output.tau_cmd_nm + pitch_gravity_output;
+}
+ else
+{
+    YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
+    pitch_vision_lqr_output = {};
+}
 
 /********************************************************************************** */
         // Kp=0：按本周期反馈估算 MIT 合成力矩，原有保护作用于总量而非仅前馈。
@@ -616,11 +712,11 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
         pitch_control_output = pitch_gimbal_fsm.Limit_Torque(pitch_control_output);
 
         // 方向限位生效期间始终关闭 MIT 速度反馈，避免电机随后自行生成向外力矩。
-        // 上限仍按原配置允许正力矩支撑；范围内仅在幅值保护改变力矩时切换。
+        // 限位判断始终使用原始电机编码器角；上限仍按原配置允许正力矩支撑。
         const bool pitch_torque_limit_active = pitch_gimbal_fsm_config.limit_angle != 0U &&
-            (pitch_current_angle <= pitch_gimbal_fsm_config.min_angle ||
+            (dm4340_state[1].angle_rad <= pitch_gimbal_fsm_config.min_angle ||
              (pitch_gimbal_fsm_config.limit_upper_torque != 0U &&
-              pitch_current_angle >= pitch_gimbal_fsm_config.max_angle));
+              dm4340_state[1].angle_rad >= pitch_gimbal_fsm_config.max_angle));
         if (pitch_torque_limit_active || pitch_control_output != pitch_estimated_torque)
         {
             pitch_mit_kd = 0.0f;
@@ -637,9 +733,10 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
         }
 
             // MIT 参数顺序为电机槽、位置(rad)、速度(rad/s)、Kp、Kd、力矩(N*m)。
-            // 正常由 MIT 速度反馈与前馈产生力矩；STOP 的 Kd/前馈均为 0。
+            // IMU 纯力矩模式或保护触发时 Kd=0，速度项同时置 0 只发力矩；编码器模式由 MIT 速度环闭环。
+            const float pitch_mit_velocity = (pitch_mit_kd == 0.0f) ? 0.0f : pitch_target_speed;
             if (pitch_motor_ready)
-                pitch_motor.ctrl_Mit(1, 0.0f, pitch_target_speed, 0.0f, pitch_mit_kd, pitch_feedforward);
+                pitch_motor.ctrl_Mit(1, 0.0f, pitch_mit_velocity, 0.0f, pitch_mit_kd, pitch_feedforward);
         // UART10 的 VOFA 六通道 JustFloat 帧为 28 字节；当前每 4 个调度拍尝试 DMA 发送一次。
         // 发送发生在有效控制分支；实际频率取决于任务周期及故障跳过，不是固定每 10 ms。
         
@@ -660,6 +757,41 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
          }
 
 
+
+        // 通信采样：与原控制解耦，停车时仍回传姿态和反馈有效性。
+        BMI088_State camera_imu{};
+        const bool imu_online = BMI088_GetState(&camera_imu) != 0U;
+        BoardLink::GimbalData feedback{};
+        float q_norm_sq = 0.0f;
+        for (unsigned i = 0; i < 4; ++i) q_norm_sq += camera_imu.quaternion[i] * camera_imu.quaternion[i];
+        if (imu_online && std::isfinite(q_norm_sq) && q_norm_sq > 0.0f)
+        {
+            const float norm = std::sqrt(q_norm_sq);
+            for (unsigned i = 0; i < 4; ++i) feedback.q[i] = camera_imu.quaternion[i] / norm;
+            feedback.valid_flags |= BoardLink::kImuValid;
+        }
+        taskENTER_CRITICAL();
+        const float yaw_raw = yaw_motor.getAngleRad(1);
+        const float pitch_raw = pitch_motor.getAngleRad(1);
+        if (yaw_motor.isConnected(1, 7) && std::isfinite(yaw_raw))
+        {
+            feedback.yaw_encoder = yaw_raw - DegreesToRadians(BoardLink::kYawForwardDeg);
+            feedback.valid_flags |= BoardLink::kYawValid;
+        }
+        if (pitch_motor.isConnected(1, 8) && std::isfinite(pitch_raw))
+        {
+            feedback.pitch_encoder = pitch_raw - PITCH_ENCODER_HORIZONTAL_RAD;
+            feedback.valid_flags |= BoardLink::kPitchValid;
+        }
+        const bool vision_requested =
+            (remote_input.s1 == Remote::MIDDLE && remote_input.s2 == Remote::MIDDLE &&
+             input_dispatcher.IsRightButtonHeld()) ||
+            (remote_input.s1 == Remote::UP && remote_input.s2 == Remote::UP);
+        feedback.mode = remote_enabled && valid_switches && vision_requested &&
+                        startup_protect >= 500U && yaw_drive_status == 1U && pitch_drive_status == 1U &&
+                        feedback.valid_flags == BoardLink::kFeedbackAllValid ? 1U : 0U;
+        taskEXIT_CRITICAL();
+        Gimbal485_UpdateFeedback(feedback);
 
         Watchdog_RecordHeartbeat(WATCHDOG_TASK_CAN_SEND);
         vTaskDelay(1); // 相对延时 1 个 FreeRTOS tick；实际循环周期还包含本周期执行时间

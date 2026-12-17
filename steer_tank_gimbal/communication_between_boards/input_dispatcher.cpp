@@ -65,7 +65,6 @@ void InputDispatcher::ResetKeyMouseState()
     left_button_confirmed_  = false;
     right_button_confirmed_ = false;
 
-    // 翻转状态重置：切出键鼠 = 摩擦轮自动关闭，重进需重新按 R 开启
     r_toggle_on_   = false;
     heat_limit_bypassed_ = false;
 

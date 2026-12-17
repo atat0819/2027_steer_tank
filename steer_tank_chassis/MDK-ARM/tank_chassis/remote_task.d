@@ -828,7 +828,10 @@ tank_chassis/remote_task.o: ..\RtosTask\remote_task.cpp \
   ..\RtosTask\..\user\core\APP\Referee\..\..\HAL\UART\uart_hal.hpp \
   ..\RtosTask\..\user\core\APP\Referee\RM_RefereeSystemCRC.h \
   ..\RtosTask\..\communication\boards_communication_uart_485.hpp \
+  ..\RtosTask\..\communication\vision\vision_communication.hpp \
+  ..\RtosTask\..\communication\vision\..\vision_usb.h \
+  ..\RtosTask\..\communication\vision\..\..\..\rs485_protocol.hpp \
   ..\RtosTask\can_send_task.hpp ..\user\core\HAL\FDCAN\fdcan_hal.hpp \
   ..\RtosTask\..\fsm\control_input_selector.hpp ..\RtosTask\imu_task.hpp \
-  ..\user\core\BSP\BMI088\bmi088_static_calibration.h \
-  ..\RtosTask\bmi088_usb.h ..\RtosTask\..\..\rs485_protocol.hpp
+  ..\user\core\BSP\BMI088\bmi088_config.h \
+  ..\RtosTask\..\..\rs485_protocol.hpp

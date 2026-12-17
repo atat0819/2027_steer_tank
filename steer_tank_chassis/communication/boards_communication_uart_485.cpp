@@ -4,6 +4,7 @@
 #include "../user/core/HAL/UART/uart_hal.hpp"
 #include "FreeRTOS.h"
 #include "task.h"
+#include "vision/vision_communication.hpp"
 #include <math.h>
 #include <string.h>
 
@@ -15,7 +16,7 @@ static uint8_t remote_frame[BoardLink::kDbusSize];
 static uint16_t remote_sequence = 0;
 static uint32_t remote_receive_tick = 0;
 static bool remote_received = false;
-static uint8_t rx_frame[BoardLink::kYawSize];
+static uint8_t rx_frame[BoardLink::kGimbalSize];
 static unsigned rx_size = 0;
 
 // 发送短暂繁忙时按顺序保存原始帧，避免新帧覆盖尚未发送的鼠标或按键数据。
@@ -56,13 +57,15 @@ void Chassis485_UpdateRemote(const uint8_t *dbus)
 }
 
 void Chassis485_UpdateReferee(uint16_t cooling, uint16_t limit,
-                              uint16_t heat, uint8_t online)
+                              uint16_t heat, uint8_t online, uint8_t robot_id)
 {
     taskENTER_CRITICAL();
     cooling_value = cooling;
     heat_limit = limit;
     heat_42mm = heat;
     referee_online = online ? 1U : 0U;
+    vision_comm.SetEnemyColor(!online ? 0U : (robot_id > 0U && robot_id < 100U ? 2U :
+                                               (robot_id > 100U && robot_id < 200U ? 1U : 0U)));
     taskEXIT_CRITICAL();
 }
 
@@ -110,6 +113,7 @@ void Chassis485_Send()
     data.heat_limit = heat_limit;
     data.heat_42mm = heat_42mm;
     data.referee_online = referee_online;
+    vision_comm.GetTarget(data, sample_tick);
 
     BoardLink::encodeChassis(tx_frame, data);
     HAL::UART::Data tx{tx_frame, sizeof(tx_frame)};
@@ -125,7 +129,7 @@ void Chassis485_Send()
     taskEXIT_CRITICAL();
 }
 
-// 解析：接收云台回复的 8 字节 Yaw 帧，校验通过后保存偏移角。
+// 接收相机反馈；重复的采样序号不能刷新数据的新鲜度。
 void Chassis485_Parse(const uint8_t *data, uint16_t size)
 {
     if (data == nullptr) return;
@@ -135,18 +139,15 @@ void Chassis485_Parse(const uint8_t *data, uint16_t size)
         rx_frame[rx_size++] = data[i];
         if (rx_size < sizeof(rx_frame)) continue;
 
-        float yaw_offset;
-        if (!BoardLink::decodeYaw(rx_frame, yaw_offset))
+        BoardLink::GimbalData feedback{};
+        if (!BoardLink::decodeGimbal(rx_frame, feedback))
         {
             memmove(rx_frame, rx_frame + 1, sizeof(rx_frame) - 1);
             rx_size = sizeof(rx_frame) - 1;
             continue;
         }
         rx_size = 0;
-        if (isfinite(yaw_offset) && yaw_offset >= -180.0f && yaw_offset < 180.0f)
-        {
-            Chassis485_ApplyData({yaw_offset});
-        }
+        vision_comm.UpdateFeedback(feedback);
     }
 }
 

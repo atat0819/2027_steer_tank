@@ -12,6 +12,8 @@ class WatchdogSupervisionTest(unittest.TestCase):
         can = (ROOT / "RtosTask/can_send_task.cpp").read_text(encoding="utf-8-sig")
         remote = (ROOT / "RtosTask/remote_task.cpp").read_text(encoding="utf-8-sig")
         gantry = (ROOT / "RtosTask/gantry_task.cpp").read_text(encoding="utf-8-sig")
+        image = (ROOT / "RtosTask/transfer_image_task.cpp").read_text(encoding="utf-8-sig")
+        self.assertRegex(image, r"Watchdog_RecordHeartbeat\(WATCHDOG_TASK_TRANSFER_IMAGE\);\s*osDelay\(5\);")
         self.assertIn("Watchdog_RecordHeartbeat(WATCHDOG_TASK_CAN_SEND);", can)
         self.assertIn("Watchdog_RecordHeartbeat(WATCHDOG_TASK_REMOTE);", remote)
         self.assertIn("Watchdog_RecordHeartbeat(WATCHDOG_TASK_GANTRY);", gantry)
@@ -37,6 +39,7 @@ enum { osPriorityNormal = 24, osPriorityAboveNormal = 32, osPriorityRealtime = 4
 int xTaskCreate(TaskFunction_t, const char *, unsigned, void *, unsigned, TaskHandle_t *);
 TickType_t xTaskGetTickCount(void);
 void vTaskDelay(TickType_t);
+void vTaskDelayUntil(TickType_t *last, TickType_t ticks) { *last += ticks; }
 osThreadId_t osThreadNew(TaskFunction_t, void *, const osThreadAttr_t *);
 void osThreadExit(void);
 void Error_Handler(void);
@@ -56,7 +59,7 @@ int HAL_IWDG_Refresh(IWDG_HandleTypeDef *);
 ''')
             for name in ("task.h", "main.h", "cmsis_os.h", "can_send_task.hpp", "gimbal_task.hpp",
                          "remote_task.hpp", "up_stair.hpp", "ui_task.hpp", "usb_device.h",
-                         "transfer_image_task.hpp"):
+                         "transfer_image_task.hpp", "imu_task.hpp"):
                 (work / name).write_text("")
             source = (ROOT / "Core/Src/freertos.c").as_posix()
             (work / "test.c").write_text(r'''
@@ -83,7 +86,7 @@ void vTaskDelay(TickType_t ticks) {
     for (int i = 0; i < WATCHDOG_TASK_COUNT; ++i) {
         if (mode == 0 && i == WATCHDOG_TASK_CAN_SEND && elapsed < 1600) continue;
         if (mode == 1 && i == stalled && elapsed >= 100 && elapsed < 400) continue;
-        if (mode == 2 && i == WATCHDOG_TASK_CAN_SEND) continue;
+        if (mode == 2 && i == stalled) continue;
         if (mode == 5 && ((i == WATCHDOG_TASK_CAN_SEND && elapsed < 1600) ||
                           (i == WATCHDOG_TASK_GANTRY && elapsed >= 100))) continue;
         ++g_watchdog_heartbeats[i];
@@ -103,6 +106,8 @@ osThreadId_t osThreadNew(TaskFunction_t fn, void *arg, const osThreadAttr_t *att
 void Error_Handler(void) { longjmp(done, 2); }
 void osThreadExit(void) {}
 void MX_USB_DEVICE_Init(void) {}
+void ChassisVision_SendUsb(void) {}
+void imu_task(void *p) { (void)p; }
 void can_send_task(void *p) { (void)p; }
 void gimbal_task(void *p) { (void)p; }
 void remote_task(void *p) { (void)p; }
@@ -126,12 +131,13 @@ int main(void) {
         int stopped = feeds;
         assert(stopped < 20);
     }
-    run(2, 0, 0, 180); assert(last_feed == 2970);
+    run(2, WATCHDOG_TASK_CAN_SEND, 0, 180); assert(last_feed == 2970);
+    run(2, WATCHDOG_TASK_TRANSFER_IMAGE, 0, 180); assert(last_feed == 2970);
     run(5, 0, 0, 180); assert(last_feed == 2970);
     run(1, WATCHDOG_TASK_GANTRY, UINT32_MAX - 60, 30);
     assert(last_feed >= 240 && last_feed < 300);
     run(4, 0, 0, 10); assert(feeds == 1);
-    for (int i = 1; i <= 6; ++i) {
+    for (int i = 1; i <= 7; ++i) {
         if (i == 3) continue; // UI is not a monitored control task.
         create_failure = i; create_calls = 0;
         assert(setjmp(done) == 0 ? (MX_FREERTOS_Init(), 0) : 1);

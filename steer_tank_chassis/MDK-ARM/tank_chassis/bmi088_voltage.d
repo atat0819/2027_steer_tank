@@ -1,10 +1,8 @@
 tank_chassis/bmi088_voltage.o: ..\user\core\BSP\BMI088\bmi088_voltage.cpp \
-  ..\user\core\BSP\BMI088\bmi088_voltage.h \
+  ..\user\core\BSP\BMI088\bmi088_config.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdint.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__config \
-  D:\Keil5\Core\ARM\ARMCLANG\include\stdint.h \
-  ..\user\core\BSP\BMI088\bmi088_io.h \
-  ..\user\core\BSP\BMI088\bmi088_config.h ..\Core\Inc\adc.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\stdint.h ..\Core\Inc\adc.h \
   ..\Core\Inc\main.h ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal.h \
   ..\Core\Inc\stm32h7xx_hal_conf.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_rcc.h \

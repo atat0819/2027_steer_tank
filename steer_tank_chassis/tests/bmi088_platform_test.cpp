@@ -1,5 +1,6 @@
 // Execute the actual IRQ/transport code against a deterministic HAL/queue model.
 #include "../RtosTask/imu_task.cpp"
+#include "../user/core/BSP/BMI088/bmi088_interface.h"
 #include <cassert>
 
 GPIO_TypeDef gpio_c;
@@ -20,6 +21,8 @@ uint16_t sampled_supply_raw = 45500;
 }
 bool BMI088_Voltage_Start() { return true; }
 void BMI088_Voltage_Poll() {}
+extern "C" void vofa_sendN(const float *, uint8_t) {}
+extern "C" void HI12_USB_GetSnapshot(HI12_USB_Snapshot *) {}
 bool BMI088_Voltage_Read(float *voltage, uint16_t *raw)
 {
     if (voltage) *voltage = sampled_supply_voltage;
@@ -282,5 +285,101 @@ int main()
     BMI088_GetState(&snapshot);
     assert(snapshot.calibration_state==BMI088_CAL_DATA_FAILED);
     for(unsigned i=0;i<3;++i) assert(snapshot.gyro_bias_rad_s[i]==previous_bias[i][0]);
+
+    // Derived state & minimal interface regression: calibrated gyro, angular accel, and multi-turn yaw.
+    BSP_BMI088.Init();
+    prev_gyro_cal_us = 0;
+    has_prev_yaw = false;
+    memset(task_state.gyro_cal_rad_s, 0, sizeof(task_state.gyro_cal_rad_s));
+    memset(task_state.angular_accel_rad_s2, 0, sizeof(task_state.angular_accel_rad_s2));
+    task_state.add_yaw_rad = 0.0f;
+
+    const float test_bias[3] = {0.01f, -0.02f, 0.03f};
+    const float test_scale[3] = {1.0f, 1.0f, 0.98f};
+    assert(BSP_BMI088.Set_Gyro_Bias(test_bias));
+    assert(BSP_BMI088.Set_Gyro_Scale(test_scale));
+
+    auto pack_int16 = [](uint8_t out[6], int16_t x, int16_t y, int16_t z) {
+        out[0] = static_cast<uint8_t>(x & 0xff);
+        out[1] = static_cast<uint8_t>((x >> 8) & 0xff);
+        out[2] = static_cast<uint8_t>(y & 0xff);
+        out[3] = static_cast<uint8_t>((y >> 8) & 0xff);
+        out[4] = static_cast<uint8_t>(z & 0xff);
+        out[5] = static_cast<uint8_t>((z >> 8) & 0xff);
+    };
+
+    const uint64_t base_t = 300000000ULL;
+    uint64_t dummy_temp = 0;
+    Sample acc_sample{};
+    acc_sample.kind = Accel;
+    acc_sample.timestamp_us = base_t;
+    pack_int16(acc_sample.bytes, 0, 0, 1365); // ~+9.806 m/s^2
+    ProcessSample(acc_sample, dummy_temp);
+
+    const float gyro_lsb_per_rad_s = 32768.0f / (2000.0f * 0.017453292519943295f);
+    for (unsigned step = 0; step <= 300; ++step)
+    {
+        const uint64_t t = base_t + static_cast<uint64_t>(step) * 500ULL;
+        if (step > 0 && (step % 20U) == 0U)
+        {
+            acc_sample.timestamp_us = t;
+            ProcessSample(acc_sample, dummy_temp);
+        }
+        const float raw_z = test_bias[2] + (10.0f * (static_cast<float>(step) * 0.0005f)) / test_scale[2];
+        Sample gyro_sample{};
+        gyro_sample.kind = Gyro;
+        gyro_sample.timestamp_us = t;
+        pack_int16(gyro_sample.bytes, 0, 0, static_cast<int16_t>(lroundf(raw_z * gyro_lsb_per_rad_s)));
+        ProcessSample(gyro_sample, dummy_temp);
+    }
+
+    const uint64_t publish_t = base_t + 150000ULL;
+    timer2.CNT = static_cast<uint32_t>(publish_t & 0xffffffffULL);
+    clock_epoch = publish_t & ~0xffffffffULL;
+    clock_previous = timer2.CNT;
+    streaming = true;
+    Publish(publish_t, 0);
+
+    BMI088_Data ext_data{};
+    assert(BMI088_GetData(&ext_data) == 1U);
+    assert(BMI088_GetState(&snapshot) == 1U);
+    const float expected_cal_z = (snapshot.gyro_rad_s[2] - test_bias[2]) * test_scale[2];
+    assert(std::fabs(BMI088_GetGyroRadS(2U) - expected_cal_z) < 1e-6f);
+    assert(std::fabs(ext_data.gyro_rad_s[2] - expected_cal_z) < 1e-6f);
+    assert(std::fabs(BMI088_GetAngAccRadS2(2U) - 10.0f) < 0.3f);
+    assert(std::fabs(BMI088_GetAngAccRadS2(0U)) < 1e-4f);
+    assert(std::fabs(BMI088_GetAccG(2U) - 1.0f) < 0.01f);
+
+    // Gap > 100 ms must zero angular_accel_rad_s2.
+    const float zero_cal[3] = {0.0f, 0.0f, 0.3f};
+    UpdateAngularAccel(zero_cal, publish_t + 150000ULL);
+    assert(task_state.angular_accel_rad_s2[2] == 0.0f);
+
+    // End-to-end multi-turn Yaw unwrap through real EKF + Publish() across +pi -> -pi.
+    const float spin_raw_z = test_bias[2] + 4.0f / test_scale[2];
+    const int16_t spin_counts = static_cast<int16_t>(lroundf(spin_raw_z * gyro_lsb_per_rad_s));
+    for (unsigned step = 1; step <= 200; ++step)
+    {
+        const uint64_t t = publish_t + static_cast<uint64_t>(step) * 5000ULL;
+        if ((step % 4U) == 0U)
+        {
+            acc_sample.timestamp_us = t;
+            ProcessSample(acc_sample, dummy_temp);
+        }
+        Sample gyro_sample{};
+        gyro_sample.kind = Gyro;
+        gyro_sample.timestamp_us = t;
+        pack_int16(gyro_sample.bytes, 0, 0, spin_counts);
+        ProcessSample(gyro_sample, dummy_temp);
+        if ((step % 20U) == 0U)
+        {
+            timer2.CNT = static_cast<uint32_t>(t & 0xffffffffULL);
+            clock_epoch = t & ~0xffffffffULL;
+            clock_previous = timer2.CNT;
+            Publish(t, 0);
+        }
+    }
+    assert(BMI088_GetYawRad() < 0.0f);
+    assert(BMI088_GetAddYawRad() > 3.5f);
     delete sample_queue;
 }

@@ -13,14 +13,13 @@ static void Near(float actual, float expected, float tolerance, const char *mess
     }
 }
 
-// Independent fixture: pooled unique I20 means from the user's CSV14 and CSV15,
-// expressed in its original deg/s units (not read back from the firmware constants).
-static const float DEG_TO_RAD = 0.017453292519943295f;
+// Independent fixture: board bias (50 C) from CSV18+CSV19 and Z scale from CSV19.
 static const float resting[3] = {
-    -0.3163205146772869f * DEG_TO_RAD,
-    -0.3188452177208872f * DEG_TO_RAD,
-    -0.01774969398662771f * DEG_TO_RAD
+    -0.0054275f,
+    -0.0053781f,
+    -0.0000414f
 };
+static const float z_scale = 0.98615f;
 static const float level[3] = {0, 0, 9.80665f};
 
 int main()
@@ -80,7 +79,7 @@ int main()
         assert(imu.Push_Gyro(rotating, time));
     }
     imu.Update_Output(2000000);
-    Near(imu.Get_Euler_Angle()[0][0], 0.25f, 3e-5f, "known one-second rotation survives bias removal");
+    Near(imu.Get_Euler_Angle()[0][0], 0.25f * z_scale, 3e-5f, "known one-second rotation survives bias removal and Z scale");
     const float zero[3] = {0, 0, 0};
     assert(!imu.Push_Accel(zero, 2000500));
     auto before_bias_change = imu.Get_Quaternion();
@@ -97,5 +96,55 @@ int main()
         Near(imu.Get_Original_Gyro()[i][0], 0, 1e-9f, "new RAM bias applies after reinit");
     const float invalid_bias[3] = {NAN, 0, 0};
     assert(!imu.Set_Gyro_Bias(invalid_bias));
-    std::puts("PASS board gyro bias, neutral accel, single application and biased rotation");
+
+    // Online ZUPT: converges gently during >= 0.5 s stillness, ignores moving/gated periods, and clamps within +/-0.008 rad/s.
+    Class_BMI088_OnlineZupt zupt;
+    float bias[3] = {resting[0], resting[1], resting[2]};
+    float next[3] = {};
+    zupt.Init(resting);
+    const float shifted[3] = {resting[0] + 0.0005f, resting[1] - 0.0004f, resting[2] + 0.0003f};
+    uint64_t t_z = 1000;
+    for (int block = 0; block < 4; ++block)
+    {
+        for (int k = 0; k < 260; ++k)
+        {
+            t_z += 1000;
+            zupt.Add_Gyro(shifted, bias, t_z);
+            zupt.Add_Accel(level, t_z);
+        }
+        const bool updated = zupt.Poll(t_z, true, bias, next);
+        if (block == 0) assert(!updated);
+        if (updated) for (unsigned i = 0; i < 3; ++i) bias[i] = next[i];
+    }
+    assert(bias[2] > resting[2] && bias[2] < shifted[2]);
+    // Moving block must not update bias.
+    const float moving_g[3] = {resting[0] + 0.1f, resting[1], resting[2]};
+    for (int k = 0; k < 260; ++k)
+    {
+        t_z += 1000;
+        zupt.Add_Gyro(moving_g, bias, t_z);
+        zupt.Add_Accel(level, t_z);
+    }
+    assert(!zupt.Poll(t_z, true, bias, next));
+    // Thermal/sensor gate false resets ZUPT state cleanly.
+    assert(!zupt.Poll(t_z + 260000, false, bias, next));
+    // Clamp check against large offset inside gate (e.g., +0.011 rad/s still offset -> clamped at +0.008).
+    bias[2] = resting[2] + 0.0079f;
+    const float clamp_target[3] = {resting[0], resting[1], bias[2] + 0.010f};
+    for (int block = 0; block < 4; ++block)
+    {
+        for (int k = 0; k < 260; ++k)
+        {
+            t_z += 1000;
+            zupt.Add_Gyro(clamp_target, bias, t_z);
+            zupt.Add_Accel(level, t_z);
+        }
+        if (zupt.Poll(t_z, true, bias, next))
+        {
+            for (unsigned i = 0; i < 3; ++i) bias[i] = next[i];
+        }
+    }
+    Near(bias[2], resting[2] + 0.008f, 1e-6f, "ZUPT clamps drift within +/-0.008 rad/s of baseline");
+
+    std::puts("PASS board gyro bias, Z scale, online ZUPT, neutral accel, single application and biased rotation");
 }

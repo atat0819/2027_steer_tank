@@ -1,4 +1,5 @@
 #include "boards_communication_uart_485.hpp"
+#include "vision_target.hpp"
 #include "../../rs485_protocol.hpp"
 #include "../RtosTask/remote_control_task.hpp"
 #include "../user/core/HAL/UART/uart_hal.hpp"
@@ -12,9 +13,9 @@ static volatile bool remote_received = false;
 static volatile uint32_t remote_receive_tick = 0;
 static volatile uint32_t remote_sample_tick = 0;
 static Gimbal485YawMouseInput yaw_mouse_input;
-static volatile float yaw_encoder_deg = 0;
-static volatile bool yaw_received = false;
-static volatile uint32_t yaw_receive_tick = 0;
+static BoardLink::GimbalData camera_feedback;
+static uint32_t feedback_tick = 0;
+static bool feedback_received = false;
 static Gimbal485RefereeData referee_data;
 static uint32_t referee_receive_tick = 0;
 
@@ -47,11 +48,15 @@ Gimbal485YawMouseInput Gimbal485_ConsumeYawMouseInput()
     return input;
 }
 
-void Gimbal485_UpdateYawFromISR(float angle_deg)
+void Gimbal485_UpdateFeedback(const BoardLink::GimbalData &data)
 {
-    yaw_encoder_deg = angle_deg;
-    yaw_receive_tick = HAL_GetTick();
-    yaw_received = true;
+    taskENTER_CRITICAL();
+    const uint16_t sequence = camera_feedback.sequence + 1U;
+    camera_feedback = data;
+    camera_feedback.sequence = sequence;
+    feedback_tick = HAL_GetTick();
+    feedback_received = true;
+    taskEXIT_CRITICAL();
 }
 
 void Gimbal485_GetRefereeData(Gimbal485RefereeData &data)
@@ -62,7 +67,7 @@ void Gimbal485_GetRefereeData(Gimbal485RefereeData &data)
     taskEXIT_CRITICAL();
 }
 
-// 发送：收到有效底盘帧后回复 Yaw 偏移角，正前方编码器零点为 24 度。
+// 收到有效底盘帧后回复相机反馈，不再发送旧的独立 Yaw 度数帧。
 void Gimbal485_Send()
 {
     auto &uart3 = HAL::UART::get_uart_bus_instance().get_uart3();
@@ -71,21 +76,29 @@ void Gimbal485_Send()
         return;
     }
 
-    static uint8_t tx_frame[BoardLink::kYawSize];
-    const bool yaw_online = yaw_received && HAL_GetTick() - yaw_receive_tick < 100U;
-    const float yaw_offset = yaw_online ? BoardLink::yawOffsetDeg(yaw_encoder_deg) : NAN;
-    BoardLink::encodeYaw(tx_frame, yaw_offset);
+    static uint8_t tx_frame[BoardLink::kGimbalSize];
+    auto feedback = camera_feedback;
+    const uint32_t age = feedback_received ? HAL_GetTick() - feedback_tick : UINT16_MAX;
+    feedback.age_ms = age < UINT16_MAX ? static_cast<uint16_t>(age) : UINT16_MAX;
+    if (age >= BoardLink::kDataTimeoutMs)
+    {
+        feedback.mode = 0;
+        feedback.valid_flags = 0;
+    }
+    BoardLink::encodeGimbal(tx_frame, feedback);
     HAL::UART::Data tx{tx_frame, sizeof(tx_frame)};
     uart3.transmit_dma(tx);
 }
 
-// 解析底盘的 32 字节帧，直接将其中的 DBUS 原始数据交给遥控驱动。
+// 解析扩展底盘帧，DBUS 交给遥控驱动，视觉数据更新目标缓存。
 void Gimbal485_Parse(const uint8_t *data, uint16_t size)
 {
     static uint8_t frame[BoardLink::kChassisSize];
     static unsigned received = 0;
     static uint16_t last_remote_sequence = 0;
     static bool dbus_received = false;
+    static uint16_t last_vision_sequence = 0;
+    static bool vision_received = false;
 
     if (data == nullptr)
     {
@@ -109,6 +122,16 @@ void Gimbal485_Parse(const uint8_t *data, uint16_t size)
             continue;
         }
         received = 0;
+
+        if (chassis_data.vision_age_ms < BoardLink::kDataTimeoutMs &&
+            (!vision_received || chassis_data.vision_sequence != last_vision_sequence) &&
+            BoardLink::visionValid(chassis_data.vision))
+        {
+            vision_target.ParseRxData(chassis_data.vision, BoardLink::kVisionSize,
+                                   chassis_data.vision_age_ms);
+            last_vision_sequence = chassis_data.vision_sequence;
+            vision_received = true;
+        }
 
         if (chassis_data.remote_online && !BoardLink::dbusValid(chassis_data.dbus))
         {

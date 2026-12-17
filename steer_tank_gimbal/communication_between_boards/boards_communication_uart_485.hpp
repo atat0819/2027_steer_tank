@@ -1,13 +1,14 @@
 #pragma once
 #include <stdint.h>
+#include "../../rs485_protocol.hpp"
 
 // 云台与底盘的 RS485 收发入口，使用 USART3。
 void Gimbal485_Send();
 void Gimbal485_Parse(const uint8_t *data, uint16_t size);
 
-// 控制任务查询输入是否有效；CAN 回调更新 Yaw 编码器反馈。
+// 控制任务查询输入是否有效，并发布同一周期的相机反馈。
 bool Gimbal485_RemoteOnline();
-void Gimbal485_UpdateYawFromISR(float angle_deg);
+void Gimbal485_UpdateFeedback(const BoardLink::GimbalData &data);
 
 struct Gimbal485YawMouseInput
 {
@@ -30,5 +31,4 @@ struct Gimbal485RefereeData
     uint32_t age_ms = UINT32_MAX;
 };
 
-// 一次读取同一帧的裁判数据和数据年龄，供发射任务使用。
 void Gimbal485_GetRefereeData(Gimbal485RefereeData &data);

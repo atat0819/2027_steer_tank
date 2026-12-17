@@ -10,9 +10,9 @@
 #include "../user/core/HAL/UART/uart_hal.hpp"
 #include "../user/core/APP/Referee/RM_RefereeSystem.h"
 #include "../communication/boards_communication_uart_485.hpp"
+#include "../communication/vision/vision_communication.hpp"
 #include "can_send_task.hpp"
 #include "imu_task.hpp"
-#include "bmi088_usb.h"
 #include "../../rs485_protocol.hpp"
 
 
@@ -276,12 +276,7 @@ extern "C" void HI12_USB_GetSnapshot(HI12_USB_Snapshot *snapshot)
 //虚拟串口假回调 (见USB_DEVICE\App\usbd_cdc_if.c)
 extern "C" void USB_Receive_Callback(uint8_t *Buf, uint32_t Len)
 {
-    // Byte commands only; replies remain the normal JustFloat status channels.
-    for (uint32_t i = 0; i < Len; ++i)
-    {
-        if (Buf[i] == 'C' || Buf[i] == 'c') g_bmi088_calibration_command = 1;
-        else if (Buf[i] == 'X' || Buf[i] == 'x') g_bmi088_calibration_command = 2;
-    }
+    vision_comm.ParseUsb(Buf, Len);
 }
 
 
@@ -387,6 +382,8 @@ extern "C" void remote_task(void *argument)
         // 保留裁判系统数据超时判定；其 UART 收发和掉线重连当前已停用。
         RM_RefereeSystem::RM_RefereeSystemDir();
         Chassis485_Send();
+        BMI088_USB_Send();
+
         Watchdog_RecordHeartbeat(WATCHDOG_TASK_REMOTE);
         osDelay(1);
     }

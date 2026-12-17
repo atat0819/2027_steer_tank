@@ -64,6 +64,10 @@ void remote_control_task(void *argument);
 /* USER CODE END EFP */
 
 /* Private defines -----------------------------------------------------------*/
+#define BAT_VOLTAGE__ADC_Pin GPIO_PIN_4
+#define BAT_VOLTAGE__ADC_GPIO_Port GPIOC
+#define HEATER__PWM_Pin GPIO_PIN_1
+#define HEATER__PWM_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
 

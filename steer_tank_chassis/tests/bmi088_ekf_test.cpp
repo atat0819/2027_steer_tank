@@ -281,6 +281,73 @@ static void MixedAxisRotation(uint64_t gyro_period, uint64_t accel_period)
         static_cast<unsigned>(1000000 / gyro_period), static_cast<unsigned>(1000000 / accel_period));
 }
 
+static void YawDecoupledAndImpactGate()
+{
+    Class_BMI088 imu;
+    imu.Init();
+    imu.Push_Accel(level, 0);
+
+    // High-g impact must be rejected by the magnitude gate without changing attitude.
+    const float impact[3] = {20.0f, 30.0f, 120.0f};
+    const auto before_impact = imu.Get_Quaternion();
+    Check(imu.Push_Accel(impact, 625), "impact sample accepted for gating");
+    Check(imu.Push_Gyro(zero, 1000), "gyro steps across impact");
+    Check(imu.Get_Accel_Chi_Square_Loss() > 5.0f, "magnitude gate rejects high-g impact");
+    for (int i = 0; i < 4; ++i)
+        Near(imu.Get_Quaternion().Data[i], before_impact.Data[i], 1e-6f, "impact leaves attitude unchanged");
+
+    // Pure single-axis tilted accel disturbances on a stationary board must
+    // produce near-zero Yaw drift (no covariance cross-coupling).
+    uint64_t next_accel = 1250;
+    for (uint64_t t = 1500; t <= 1000000; t += 500)
+    {
+        while (next_accel <= t)
+        {
+            const float lat_x = ((next_accel / 625) % 2 == 0) ? 0.6f : -0.6f;
+            const float disturbed[3] = {lat_x, 0.0f, 9.80665f};
+            imu.Push_Accel(disturbed, next_accel);
+            next_accel += 625;
+        }
+        imu.Push_Gyro(zero, t);
+    }
+    imu.Update_Output(1000000);
+    Near(imu.Get_Euler_Angle()[0][0], 0.0f, 1e-5f, "single-axis accel disturbance produces zero Yaw drift");
+
+    // 2D asymmetric tilted lateral accel disturbances keep Yaw coupling tiny (< 0.005 rad).
+    for (uint64_t t = 1000500; t <= 2000000; t += 500)
+    {
+        while (next_accel <= t)
+        {
+            const float lat_x = ((next_accel / 625) % 2 == 0) ? 3.5f : -2.5f;
+            const float lat_y = ((next_accel / 625) % 3 == 0) ? -2.2f : 2.8f;
+            const float disturbed[3] = {lat_x, lat_y, 9.80665f};
+            imu.Push_Accel(disturbed, next_accel);
+            next_accel += 625;
+        }
+        imu.Push_Gyro(zero, t);
+    }
+    imu.Update_Output(2000000);
+    Near(imu.Get_Euler_Angle()[0][0], 0.0f, 0.005f, "2D tilted accel disturbances stay bounded in Yaw");
+    Healthy(imu);
+
+    // High angular rate + 20 deg wrong-direction 1g accel must inflate R and keep tilt stable.
+    const float fast_spin[3] = {0.0f, 0.0f, 5.0f};
+    const float wrong_dir_1g[3] = {9.80665f * std::sin(0.35f), 0.0f, 9.80665f * std::cos(0.35f)};
+    for (uint64_t t = 2000500; t <= 2250000; t += 500)
+    {
+        while (next_accel <= t)
+        {
+            imu.Push_Accel(wrong_dir_1g, next_accel);
+            next_accel += 625;
+        }
+        imu.Push_Gyro(fast_spin, t);
+    }
+    imu.Update_Output(2250000);
+    Check(std::fabs(imu.Get_Euler_Angle()[1][0]) < 0.015f, "high angular rate suppresses 1g centripetal tilt pull");
+    Healthy(imu);
+    std::puts("PASS Yaw-decoupled accel update and high-g impact gate");
+}
+
 static void NegativeAxisAngle()
 {
     const Class_Quaternion_f32 q(std::cos(PI / 8), -std::sin(PI / 8), 0, 0);
@@ -305,5 +372,6 @@ int main()
     PendingStorageAndSplit();
     MixedAxisRotation(1000, 1250);
     MixedAxisRotation(500, 625);
+    YawDecoupledAndImpactGate();
     std::puts("All BMI088 portable EKF tests passed.");
 }

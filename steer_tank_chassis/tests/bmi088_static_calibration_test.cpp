@@ -1,4 +1,4 @@
-#include "BSP/BMI088/bmi088_static_calibration.h"
+#include "BSP/BMI088/bsp_bmi088.h"
 #include <cassert>
 #include <cmath>
 #include <cstdio>

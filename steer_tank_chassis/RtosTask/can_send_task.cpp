@@ -48,14 +48,7 @@ MotorSpeedTarget_t motorSpeedTarget; // 定义一个全局变量来存储电机�
 MotorCurrentData_t motorCurrentData[4]; // 定义一个结构体来存储电机当前数据
 chassisCurrentData_t chassisCurrentData; // 定义一个结构体来存储底盘当前数据
 
-float yaw_offset_deg = 0.0f; // 云台回传的偏角，供观测。
 ControlInputSnapshot chassis_input_watch{}; // Keil observation copy, written by the drive task.
-
-// UART ISR 已校验完整的 Yaw 回包。
-void Chassis485_ApplyData(const Chassis485Data &data)
-{
-    yaw_offset_deg = data.yaw_offset_deg;
-}
 
 ControlInputSnapshot GetControlInputSnapshot()
 {
@@ -114,25 +107,22 @@ Alg::Utility::SlopePlanning ramp_vy(KEYBOARD_SPEED_RAMP_STEP, 100.0f);
 // 4 个底盘电机
 const uint8_t chassis_motor_idxs[4] = {1, 2, 3, 4};
 BSP::Motor::Dji::GM3508<4> chassis_motor(0x200, chassis_motor_idxs, 0x200);
-// 6020 ID1～4：0x1FE 为电流指令帧（±16384 对应 ±3 A）；须在电机驱动器中启用电流环。
-BSP::Motor::Dji::GM6020<4> steer_motor(0x204, chassis_motor_idxs, 0x1FE);
+// GM6020 ID1～4：0x1FF 为电压指令帧，驱动器需关闭电流环。
+BSP::Motor::Dji::GM6020<4> steer_motor(0x204, chassis_motor_idxs, 0x1FF);
 
-constexpr float STEER_MAX_CURRENT_A = 3.0f;
-constexpr float STEER_MAX_CURRENT_RAW = 16384.0f;
-constexpr float STEER_RAW_PER_AMP = STEER_MAX_CURRENT_RAW / STEER_MAX_CURRENT_A;
-float steer_angle[4] = {}, steer_speed[4] = {}, steer_target[4] = {}, steer_speed_target[4] = {}, steer_current_output[4] = {};
-// 角度外环 rad -> rad/s；速度内环 rad/s -> 6020 电流 A（±3 A 换算为 ±16384 raw）。
+float steer_angle[4] = {}, steer_speed[4] = {}, steer_target[4] = {}, steer_speed_target[4] = {}, steer_voltage_raw[4] = {};
+// 角度外环 rad -> rad/s；速度内环 rad/s -> 6020 电压指令 raw。
 ALG::PID::PID steer_angle_pid[4] = {
-    {15.0f, 0.0f, 0.0f, 500.0f, 0.0f, 0.0f},
-    {15.0f, 0.0f, 0.0f, 500.0f, 0.0f, 0.0f},
-    {15.0f, 0.0f, 0.0f, 500.0f, 0.0f, 0.0f},
-    {15.0f, 0.0f, 0.0f, 500.0f, 0.0f, 0.0f}
+    {20.0f, 0.0f, 0.0f, 10.0f, 0.0f, 0.0f},
+    {20.0f, 0.0f, 0.0f, 10.0f, 0.0f, 0.0f},
+    {20.0f, 0.0f, 0.0f, 10.0f, 0.0f, 0.0f},
+    {20.0f, 0.0f, 0.0f, 10.0f, 0.0f, 0.0f}
 };
 ALG::PID::PID steer_speed_pid[4] = {
-    {0.25f, 0.0f, 0.0f, STEER_MAX_CURRENT_A, 0.0f, 0.0f},
-    {0.25f, 0.0f, 0.0f, STEER_MAX_CURRENT_A, 0.0f, 0.0f},
-    {0.25f, 0.0f, 0.0f, STEER_MAX_CURRENT_A, 0.0f, 0.0f},
-    {0.25f, 0.0f, 0.0f, STEER_MAX_CURRENT_A, 0.0f, 0.0f}
+    {1500.0f, 0.0f, 0.0f, 25000.0f, 0.0f, 0.0f},
+    {1500.0f, 0.0f, 0.0f, 25000.0f, 0.0f, 0.0f},
+    {1500.0f, 0.0f, 0.0f, 25000.0f, 0.0f, 0.0f},
+    {1500.0f, 0.0f, 0.0f, 25000.0f, 0.0f, 0.0f}
 };
 
 
@@ -451,7 +441,7 @@ osDelay(500);
         motor_output_pre[i] = 0;
         steer_target[i] = wheel_feedback_valid ? steer_angle[i] : 0.0f;
         steer_speed_target[i] = 0.0f;
-        steer_current_output[i] = 0.0f;
+        steer_voltage_raw[i] = 0.0f;
         chassis_motor.setCAN((int16_t)0, i + 1);
         steer_motor.setCAN((int16_t)0, i + 1);
         steer_angle_pid[i].reset();
@@ -537,7 +527,7 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
        motor_output_pre[i] = 0;
        steer_target[i] = wheel_feedback_valid ? steer_angle[i] : 0.0f;
        steer_speed_target[i] = 0.0f;
-       steer_current_output[i] = 0.0f;
+       steer_voltage_raw[i] = 0.0f;
        chassis_motor.setCAN((int16_t)0, i + 1);
        steer_motor.setCAN((int16_t)0, i + 1);
        steer_angle_pid[i].reset();
@@ -601,14 +591,11 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
               const float speed_target = steer_angle_pid[i].UpDate(angle_error, 0.0f);
               steer_speed_target[i] = speed_target;
 
-              const float current_amps = std::clamp(
+              const float voltage_raw = std::clamp(
                   steer_speed_pid[i].UpDate(speed_target, steer_speed[i]),
-                  -STEER_MAX_CURRENT_A, STEER_MAX_CURRENT_A);
-              steer_current_output[i] = current_amps;
-              const float current_raw = current_amps * STEER_RAW_PER_AMP;
-
-              //这一步解决6020电流发送帧的填充
-              steer_motor.setCAN(static_cast<int16_t>(steer_direction[i] * current_raw), steer_motor_id[i]);
+                  -25000.0f, 25000.0f);
+              steer_voltage_raw[i] = voltage_raw;
+              steer_motor.setCAN(static_cast<int16_t>(steer_direction[i] * voltage_raw), steer_motor_id[i]);
 /************************************************************************************************************** */
               motor_target_speed[i] = chassis_force.wheel_target_speed[i];
               motor_output[i] = drive_direction[i] * wheel_amps[i] * SwerveForceControl::RAW_PER_AMP;
@@ -725,7 +712,7 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
         steer_vofa_channels[2] = wheel_feedback_valid ? (steer_target[STEER_ID1_IDX] - steer_angle[STEER_ID1_IDX]) : 0.0f; // 1 号舵角度误差 (rad)
         steer_vofa_channels[3] = force_control_active ? steer_speed_target[STEER_ID1_IDX] : 0.0f; // 1 号舵目标角速度 (rad/s)
         steer_vofa_channels[4] = wheel_feedback_valid ? steer_speed[STEER_ID1_IDX] : 0.0f;        // 1 号舵实际角速度 (rad/s)
-        steer_vofa_channels[5] = force_control_active ? steer_current_output[STEER_ID1_IDX] : 0.0f; // 1 号舵电流指令 (A)
+        steer_vofa_channels[5] = force_control_active ? steer_voltage_raw[STEER_ID1_IDX] : 0.0f; // 1 号舵电压指令 (raw)
         //vofa_sendN(steer_vofa_channels, 6);
 
         // 更新待发送的裁判数据，由 remote_task 调用 Chassis485_Send() 周期发送。
@@ -733,7 +720,8 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
             ext_power_heat_data_0x0201.shooter_barrel_cooling_value,   // 枪管冷却值
             ext_power_heat_data_0x0201.shooter_barrel_heat_limit,      // 枪管热量上限
             (heat_42mm = ext_power_heat_data_0x0202.shooter_id1_42mm_cooling_heat), // 最新转发热量
-            RM_RefereeSystemDirFlag ? 0 : 1                            // 裁判系统在线标志 (1=在线)
+            RM_RefereeSystemDirFlag ? 0 : 1,                           // 裁判系统在线标志 (1=在线)
+            ext_power_heat_data_0x0201.robot_id
         );
 
         // vofa_send(

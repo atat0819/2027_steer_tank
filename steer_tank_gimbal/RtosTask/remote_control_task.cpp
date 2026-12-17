@@ -5,7 +5,6 @@
 #include "queue.h"
 #include "usart.h"
 #include "../user/core/HAL/UART/uart_hal.hpp"
-#include "../user/core/BSP/version/vision_communication.hpp"
 #include "../communication_between_boards/input_dispatcher.hpp"
 #include "../communication_between_boards/boards_communication_uart_485.hpp"
 #include "gimbal_task.hpp"
@@ -20,9 +19,6 @@ BSP::IMU::HI12_float imu;
 static volatile bool arm_remote_received = false;
 
 extern DMA_HandleTypeDef hdma_uart5_rx;
-
-// 视觉通信实例（文件作用域，HAL 回调需要访问其 RX 缓冲区）
-BSP::Vision::VisionCommunicator vision_comm;
 
 // ==================== HAL UART 回调 ====================
 
@@ -121,7 +117,9 @@ extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 //虚拟串口假回调 (见USB_DEVICE\App\usbd_cdc_if.c)
 extern "C" void USB_Receive_Callback(uint8_t *Buf, uint32_t Len)
 {
-    vision_comm.ParseRxData(Buf, Len);
+    // 视觉上位机接底盘 USB，云台只接受 USART3 转发的目标。
+    (void)Buf;
+    (void)Len;
 }
 
 // ==================== 任务函数 ====================
@@ -157,7 +155,7 @@ extern "C" void remote_control_task(void *argument)
     // 启动接收
     // USART3：接收底盘的遥控器、键鼠和裁判系统数据。
     static uint8_t uart2_rx_buffer[64];
-    static uint8_t uart3_rx_buffer[64];
+    static uint8_t uart3_rx_buffer[128]; // 板间扩展帧为 66 字节。
     static uint8_t uart10_rx_buffer[82];
     HAL::UART::Data uart2_rx{uart2_rx_buffer, sizeof(uart2_rx_buffer)};
     if (uart2_485.receive_dma_idle(uart2_rx))
@@ -206,15 +204,14 @@ extern "C" void remote_control_task(void *argument)
             remote.s1 = remote.s2 = 0;
             xQueueOverwrite(remoteDataQueue, &remote);
 
-            // 遥控器失联保护：拨弹轮(1)和三路摩擦轮(2/3/4)立刻发0电流刹车
-            friction_motor.setCAN(0, 1);  // 拨弹轮
-            friction_motor.setCAN(0, 2);  // 左摩擦轮
-            friction_motor.setCAN(0, 3);  // 右摩擦轮
-            friction_motor.setCAN(0, 4);  // 下方摩擦轮
+            friction_motor.setCAN(0, 1);
+            friction_motor.setCAN(0, 2);
+            friction_motor.setCAN(0, 3);
+            friction_motor.setCAN(0, 4);
             friction_motor.sendCAN();
         }
 
-        // HI12 当前仅接收；视觉姿态发送暂未接入。
+        // HI12 当前仅接收；相机反馈由 CAN 任务采样 BMI088 并经 USART3 回传。
 
         Watchdog_RecordHeartbeat(WATCHDOG_TASK_REMOTE);
         vTaskDelay(2);

@@ -3,18 +3,8 @@ tank_chassis/imu_task.o: ..\RtosTask\imu_task.cpp \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdint.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__config \
   D:\Keil5\Core\ARM\ARMCLANG\include\stdint.h \
-  ..\user\core\BSP\BMI088\bmi088_static_calibration.h \
+  ..\user\core\BSP\BMI088\bmi088_config.h \
   ..\user\core\BSP\BMI088\bsp_bmi088.h \
-  ..\user\core\Alg\Quaternion\alg_quaternion.h \
-  ..\user\core\Alg\Matrix\alg_matrix.h \
-  ..\user\core\Alg\Basic\alg_basic.h \
-  ..\Drivers\CMSIS\DSP\Include\arm_math.h \
-  ..\Drivers\CMSIS\Include\cmsis_compiler.h \
-  ..\Drivers\CMSIS\Include\cmsis_armclang.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\arm_compat.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\arm_acle.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\string.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\string.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\math.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\math.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__math\abs.h \
@@ -177,17 +167,20 @@ tank_chassis/imu_task.o: ..\RtosTask\imu_task.cpp \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__math\trigonometric_functions.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdlib.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\stdlib.h \
+  ..\user\core\Alg\Matrix\alg_matrix.h \
+  ..\user\core\Alg\Basic\alg_basic.h \
+  ..\Drivers\CMSIS\DSP\Include\arm_math.h \
+  ..\Drivers\CMSIS\Include\cmsis_compiler.h \
+  ..\Drivers\CMSIS\Include\cmsis_armclang.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\arm_compat.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\arm_acle.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\string.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\string.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\float.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\float.h \
-  ..\user\core\Alg\Filter\EKF\alg_filter_ekf.h \
-  ..\user\core\BSP\BMI088\Accel\bsp_bmi088_accel.h \
-  ..\user\core\BSP\BMI088\Accel\bsp_bmi088_accel_register.h \
   ..\user\core\Alg\PID\alg_pid.h \
-  ..\user\core\BSP\BMI088\Gyro\bsp_bmi088_gyro.h \
-  ..\user\core\BSP\BMI088\Gyro\bsp_bmi088_gyro_register.h \
-  ..\user\core\BSP\BMI088\bmi088_config.h \
-  ..\user\core\BSP\BMI088\bmi088_io.h \
-  ..\user\core\BSP\BMI088\bmi088_voltage.h \
+  ..\user\core\Alg\Quaternion\alg_quaternion.h \
+  ..\user\core\Alg\Filter\EKF\alg_filter_ekf.h \
   ..\Middlewares\Third_Party\FreeRTOS\Source\include\FreeRTOS.h \
   ..\Core\Inc\FreeRTOSConfig.h \
   ..\Middlewares\Third_Party\FreeRTOS\Source\include\projdefs.h \

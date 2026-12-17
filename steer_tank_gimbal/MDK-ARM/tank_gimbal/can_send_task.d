@@ -27,12 +27,12 @@ tank_gimbal/can_send_task.o: ..\RtosTask\can_send_task.cpp \
   ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\stm32h7xx.h \
   ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\stm32h723xx.h \
   ..\Drivers\CMSIS\Include\core_cm7.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_version.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_compiler.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_armclang.h \
+  c:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_version.h \
+  c:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_compiler.h \
+  c:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_armclang.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\arm_compat.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\arm_acle.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\mpu_armv7.h \
+  c:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\mpu_armv7.h \
   ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\system_stm32h7xx.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\Legacy\stm32_hal_legacy.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\math.h \
@@ -203,6 +203,9 @@ tank_gimbal/can_send_task.o: ..\RtosTask\can_send_task.cpp \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_mdma.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_exti.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_cortex.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_adc.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_ll_adc.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_adc_ex.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_fdcan.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_flash.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_flash_ex.h \
@@ -707,8 +710,8 @@ tank_gimbal/can_send_task.o: ..\RtosTask\can_send_task.cpp \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__memory\uses_allocator_construction.h \
   ..\RtosTask\..\user\core\BSP\IMU\HI12_imu.hpp \
   ..\RtosTask\..\user\core\BSP\IMU\HI12Base.hpp \
-  ..\RtosTask\..\user\core\BSP\version\vision_communication.hpp \
   ..\RtosTask\..\communication_between_boards\boards_communication_uart_485.hpp \
+  ..\RtosTask\..\communication_between_boards\..\..\rs485_protocol.hpp \
   ..\user\core\Alg\PID\pid.hpp ..\RtosTask\gimbal_task.hpp \
   ..\RtosTask\..\user\core\BSP\Motor\Dji\DjiMotor.hpp \
   ..\communication_between_boards\..\user\core\BSP\Motor\MotorBase.hpp \
@@ -831,8 +834,12 @@ tank_gimbal/can_send_task.o: ..\RtosTask\can_send_task.cpp \
   ..\RtosTask\..\feeder_fsm\gimbal_fsm.hpp \
   ..\RtosTask\..\feeder_fsm\yaw_fsm.hpp \
   ..\RtosTask\..\feeder_fsm\..\..\rs485_protocol.hpp \
+  ..\RtosTask\..\feeder_fsm\imu_feedback_fsm.hpp \
   ..\RtosTask\..\feeder_fsm\motor_recovery_fsm.hpp \
+  ..\RtosTask\imu_task.hpp ..\user\core\BMI088\bmi088_config.h \
   ..\RtosTask\..\communication_between_boards\input_dispatcher.hpp \
+  ..\RtosTask\..\communication_between_boards\vision_target.hpp \
+  ..\RtosTask\..\YAW_Auto_Controller-main\yaw_auto_lqr_eso_controller.h \
   ..\RtosTask\..\user\core\Alg\Feedforward\Feedforward.hpp \
   ..\RtosTask\..\user\core\Alg\Feedforward\..\Filter\Filter.hpp \
   ..\RtosTask\..\user\core\HAL\UART\uart_hal.hpp \

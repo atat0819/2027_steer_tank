@@ -67,6 +67,5 @@ tank_chassis/freertos.o: ..\Core\Src\freertos.c \
   ..\RtosTask\remote_task.hpp \
   ..\Middlewares\Third_Party\FreeRTOS\Source\include\queue.h \
   ..\RtosTask\can_send_task.hpp ..\RtosTask\ui_task.hpp \
-  ..\RtosTask\imu_task.hpp \
-  ..\user\core\BSP\BMI088\bmi088_static_calibration.h \
-  ..\RtosTask\bmi088_usb.h
+  ..\RtosTask\imu_task.hpp ..\user\core\BSP\BMI088\bmi088_config.h \
+  ..\Core\Src\..\..\communication\vision_usb.h

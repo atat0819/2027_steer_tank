@@ -62,5 +62,5 @@ uint32_t FrictionShotDetector::GetEnabledElapsedMs(uint32_t now_ms) const
     return static_cast<uint32_t>(now_ms - enabled_since_ms_);
 }
 
-} // namespace FireControl
-} // namespace ALG
+}
+}

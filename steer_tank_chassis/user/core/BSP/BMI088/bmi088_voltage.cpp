@@ -1,5 +1,3 @@
-#include "bmi088_voltage.h"
-#include "bmi088_io.h"
 #include "bmi088_config.h"
 #include "adc.h"
 

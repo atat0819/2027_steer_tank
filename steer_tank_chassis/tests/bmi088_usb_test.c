@@ -3,7 +3,6 @@
 #include <stdint.h>
 #include <string.h>
 #include "../RtosTask/imu_task.hpp"
-#include "../RtosTask/bmi088_usb.h"
 
 static BMI088_State input;
 static float packet[34];

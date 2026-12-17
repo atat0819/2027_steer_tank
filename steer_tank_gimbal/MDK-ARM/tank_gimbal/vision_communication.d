@@ -1,30 +1,16 @@
 tank_gimbal/vision_communication.o: \
-  ..\user\core\BSP\version\vision_communication.cpp \
-  ..\user\core\BSP\version\vision_communication.hpp \
+  ..\communication_between_boards\version\vision_communication.cpp \
+  ..\communication_between_boards\version\vision_communication.hpp \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\cstdint \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__assert \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__config \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__verbose_abort \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__availability \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdint.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\stdint.h ..\Core\Inc\main.h \
-  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal.h \
-  ..\Core\Inc\stm32h7xx_hal_conf.h \
-  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_rcc.h \
-  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_def.h \
-  ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\stm32h7xx.h \
-  ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\stm32h723xx.h \
-  ..\Drivers\CMSIS\Include\core_cm7.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_version.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_compiler.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_armclang.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\arm_compat.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\arm_acle.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\mpu_armv7.h \
-  ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\system_stm32h7xx.h \
-  ..\Drivers\STM32H7xx_HAL_Driver\Inc\Legacy\stm32_hal_legacy.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stddef.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\stddef.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\stdint.h \
+  ..\communication_between_boards\version\..\..\..\rs485_protocol.hpp \
+  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\string.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\string.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\math.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\math.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__math\abs.h \
@@ -54,6 +40,8 @@ tank_gimbal/vision_communication.o: \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\is_void.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\remove_reference.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\cstddef \
+  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stddef.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\stddef.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\add_rvalue_reference.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\add_volatile.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\aligned_storage.h \
@@ -180,7 +168,22 @@ tank_gimbal/vision_communication.o: \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__math\traits.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__math\trigonometric_functions.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdlib.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\stdlib.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\stdlib.h ..\Core\Inc\main.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal.h \
+  ..\Core\Inc\stm32h7xx_hal_conf.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_rcc.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_def.h \
+  ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\stm32h7xx.h \
+  ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\stm32h723xx.h \
+  ..\Drivers\CMSIS\Include\core_cm7.h \
+  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_version.h \
+  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_compiler.h \
+  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_armclang.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\arm_compat.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\arm_acle.h \
+  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\mpu_armv7.h \
+  ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\system_stm32h7xx.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\Legacy\stm32_hal_legacy.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_rcc_ex.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_gpio.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_gpio_ex.h \
@@ -189,6 +192,9 @@ tank_gimbal/vision_communication.o: \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_mdma.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_exti.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_cortex.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_adc.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_ll_adc.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_adc_ex.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_fdcan.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_flash.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_flash_ex.h \
@@ -207,17 +213,4 @@ tank_gimbal/vision_communication.o: \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_pcd.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_ll_usb.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_pcd_ex.h \
-  ..\USB_DEVICE\App\usbd_cdc_if.h \
-  ..\Middlewares\ST\STM32_USB_Device_Library\Class\CDC\Inc\usbd_cdc.h \
-  ..\Middlewares\ST\STM32_USB_Device_Library\Core\Inc\usbd_ioreq.h \
-  ..\Middlewares\ST\STM32_USB_Device_Library\Core\Inc\usbd_def.h \
-  ..\USB_DEVICE\Target\usbd_conf.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdio.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\stdio.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\string.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\string.h \
-  ..\Middlewares\ST\STM32_USB_Device_Library\Core\Inc\usbd_core.h \
-  ..\Middlewares\ST\STM32_USB_Device_Library\Core\Inc\usbd_ctlreq.h \
-  ..\USB_DEVICE\App\usb_device.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\cmath \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\cstring

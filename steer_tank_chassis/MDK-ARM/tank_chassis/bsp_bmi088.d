@@ -1,19 +1,7 @@
 tank_chassis/bsp_bmi088.o: ..\user\core\BSP\BMI088\bsp_bmi088.cpp \
   ..\user\core\BSP\BMI088\bsp_bmi088.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdint.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__config \
-  D:\Keil5\Core\ARM\ARMCLANG\include\stdint.h \
-  ..\user\core\Alg\Quaternion\alg_quaternion.h \
-  ..\user\core\Alg\Matrix\alg_matrix.h \
-  ..\user\core\Alg\Basic\alg_basic.h \
-  ..\Drivers\CMSIS\DSP\Include\arm_math.h \
-  ..\Drivers\CMSIS\Include\cmsis_compiler.h \
-  ..\Drivers\CMSIS\Include\cmsis_armclang.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\arm_compat.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\arm_acle.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\string.h \
-  D:\Keil5\Core\ARM\ARMCLANG\include\string.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\math.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__config \
   D:\Keil5\Core\ARM\ARMCLANG\include\math.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__math\abs.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\enable_if.h \
@@ -139,6 +127,8 @@ tank_chassis/bsp_bmi088.o: ..\user\core\BSP\BMI088\bsp_bmi088.cpp \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\is_trivially_copy_constructible.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\is_trivially_copyable.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\cstdint \
+  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdint.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\stdint.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\is_trivially_default_constructible.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\is_trivially_destructible.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__type_traits\is_trivially_move_assignable.h \
@@ -175,7 +165,18 @@ tank_chassis/bsp_bmi088.o: ..\user\core\BSP\BMI088\bsp_bmi088.cpp \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__math\trigonometric_functions.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\stdlib.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\stdlib.h \
+  ..\user\core\BSP\BMI088\bmi088_config.h \
+  ..\user\core\Alg\Matrix\alg_matrix.h \
+  ..\user\core\Alg\Basic\alg_basic.h \
+  ..\Drivers\CMSIS\DSP\Include\arm_math.h \
+  ..\Drivers\CMSIS\Include\cmsis_compiler.h \
+  ..\Drivers\CMSIS\Include\cmsis_armclang.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\arm_compat.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\arm_acle.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\string.h \
+  D:\Keil5\Core\ARM\ARMCLANG\include\string.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\float.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\float.h \
-  ..\user\core\Alg\Filter\EKF\alg_filter_ekf.h \
-  ..\user\core\BSP\BMI088\bmi088_calibration.h
+  ..\user\core\Alg\PID\alg_pid.h \
+  ..\user\core\Alg\Quaternion\alg_quaternion.h \
+  ..\user\core\Alg\Filter\EKF\alg_filter_ekf.h

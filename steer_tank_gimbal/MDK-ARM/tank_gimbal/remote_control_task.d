@@ -26,12 +26,12 @@ tank_gimbal/remote_control_task.o: ..\RtosTask\remote_control_task.cpp \
   ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\stm32h7xx.h \
   ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\stm32h723xx.h \
   ..\Drivers\CMSIS\Include\core_cm7.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_version.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_compiler.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_armclang.h \
+  c:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_version.h \
+  c:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_compiler.h \
+  c:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\cmsis_armclang.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\arm_compat.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\arm_acle.h \
-  C:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\mpu_armv7.h \
+  c:\Users\hp\Desktop\2027_steer_tank\steer_tank_gimbal\Drivers\CMSIS\Include\mpu_armv7.h \
   ..\Drivers\CMSIS\Device\ST\STM32H7xx\Include\system_stm32h7xx.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\Legacy\stm32_hal_legacy.h \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\math.h \
@@ -202,6 +202,9 @@ tank_gimbal/remote_control_task.o: ..\RtosTask\remote_control_task.cpp \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_mdma.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_exti.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_cortex.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_adc.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_ll_adc.h \
+  ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_adc_ex.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_fdcan.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_flash.h \
   ..\Drivers\STM32H7xx_HAL_Driver\Inc\stm32h7xx_hal_flash_ex.h \
@@ -706,8 +709,8 @@ tank_gimbal/remote_control_task.o: ..\RtosTask\remote_control_task.cpp \
   D:\Keil5\Core\ARM\ARMCLANG\include\libcxx\__memory\uses_allocator_construction.h \
   ..\RtosTask\..\user\core\BSP\IMU\HI12_imu.hpp \
   ..\RtosTask\..\user\core\BSP\IMU\HI12Base.hpp \
-  ..\RtosTask\..\user\core\BSP\version\vision_communication.hpp \
   ..\RtosTask\..\communication_between_boards\boards_communication_uart_485.hpp \
+  ..\RtosTask\..\communication_between_boards\..\..\rs485_protocol.hpp \
   ..\Core\Inc\watchdog_heartbeat.h ..\Core\Inc\usart.h \
   ..\RtosTask\..\user\core\HAL\UART\uart_hal.hpp \
   ..\RtosTask\..\user\core\HAL\UART\interface\uart_bus.hpp \

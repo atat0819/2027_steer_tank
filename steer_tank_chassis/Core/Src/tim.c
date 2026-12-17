@@ -29,6 +29,7 @@ TIM_HandleTypeDef htim3;
 TIM_HandleTypeDef htim6;
 TIM_HandleTypeDef htim12;
 
+/* TIM2 init function */
 void MX_TIM2_Init(void)
 {
 
@@ -68,7 +69,7 @@ void MX_TIM2_Init(void)
   /* USER CODE END TIM2_Init 2 */
 
 }
-
+/* TIM3 init function */
 void MX_TIM3_Init(void)
 {
 
@@ -122,7 +123,6 @@ void MX_TIM3_Init(void)
   HAL_TIM_MspPostInit(&htim3);
 
 }
-
 /* TIM6 init function */
 void MX_TIM6_Init(void)
 {

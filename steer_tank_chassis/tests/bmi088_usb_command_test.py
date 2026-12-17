@@ -1,4 +1,4 @@
-"""Exercise the actual ISR callback's byte-command routing, without control-task HAL deps."""
+"""Exercise direct USB vision routing and read-only HI12 snapshot getters."""
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +17,12 @@ snapshot_getter = re.search(r'extern "C" void HI12_USB_GetSnapshot\(HI12_USB_Sna
 test = '''#include <cstdint>
 #include <cassert>
 volatile uint8_t g_bmi088_calibration_command;
+struct {
+    unsigned calls=0;
+    const uint8_t *received=nullptr;
+    uint32_t size=0;
+    void ParseUsb(const uint8_t *data,uint32_t length) { ++calls; received=data; size=length; }
+} vision_comm;
 int critical=0;
 #define taskENTER_CRITICAL() (++critical)
 #define taskEXIT_CRITICAL() (--critical)
@@ -36,12 +42,13 @@ struct {
 } imu;
 ''' + getter + "\n" + snapshot_getter + "\n" + callback + r'''
 int main() {
-    uint8_t start[]={'C','\r','\n'}, cancel[]={'x'}, unknown[]={'\r','\n',0xff};
-    USB_Receive_Callback(start,sizeof(start)); assert(g_bmi088_calibration_command==1);
-    USB_Receive_Callback(unknown,sizeof(unknown)); assert(g_bmi088_calibration_command==1);
-    USB_Receive_Callback(cancel,sizeof(cancel)); assert(g_bmi088_calibration_command==2);
-    g_bmi088_calibration_command=0;
-    USB_Receive_Callback(nullptr,0); assert(g_bmi088_calibration_command==0);
+    uint8_t frame[]={'S','P',1,0,'C','X','c','x',0};
+    USB_Receive_Callback(frame,sizeof(frame));
+    assert(vision_comm.calls==1 && vision_comm.received==frame && vision_comm.size==sizeof(frame));
+    assert(g_bmi088_calibration_command==0);
+    USB_Receive_Callback(nullptr,0);
+    assert(vision_comm.calls==2 && vision_comm.received==nullptr && vision_comm.size==0);
+    assert(g_bmi088_calibration_command==0);
     assert(HI12_USB_GetYawDeg()==-123.456f && critical==0 && imu.angle_reads==1 && imu.gyro_reads==0);
     HI12_USB_GetSnapshot(nullptr);
     assert(critical==0 && imu.angle_reads==1 && imu.gyro_reads==0);
@@ -57,4 +64,4 @@ with tempfile.TemporaryDirectory(prefix='bmi088_command_', dir=root/'tests/build
     cpp.write_text(test,encoding='utf-8')
     subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror',cpp.as_posix(),'-o',binary.as_posix()],cwd=root,check=True)
     subprocess.run([str(binary)],check=True)
-print('PASS USB C/X routing and read-only HI12 snapshot/Yaw getters with short critical section')
+print('PASS direct USB class routing, binary C/X isolation and read-only HI12 snapshot getters')

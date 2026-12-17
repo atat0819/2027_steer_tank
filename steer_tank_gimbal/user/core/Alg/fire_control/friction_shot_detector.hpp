@@ -28,7 +28,7 @@ private:
     uint32_t enabled_since_ms_ = 0U;
 };
 
-} // namespace FireControl
-} // namespace ALG
+}
+}
 
 #endif

@@ -28,6 +28,7 @@
 #include "can_send_task.hpp"
 #include "gimbal_task.hpp"
 #include "remote_control_task.hpp"
+#include "imu_task.hpp"
 #include "usb_device.h"
 #include "watchdog_heartbeat.h"
 #include "iwdg.h"
@@ -66,7 +67,7 @@ volatile uint32_t g_watchdog_heartbeats[WATCHDOG_TASK_COUNT] = {0};
 osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
-  .stack_size = 128 * 4,
+  .stack_size = 512 * 4,
   .priority = (osPriority_t) osPriorityNormal,
 };
 
@@ -124,6 +125,7 @@ void MX_FREERTOS_Init(void) {
       xTaskCreate(can_send_task, "CAN_Send_Task", 2048, NULL, osPriorityAboveNormal+2, &xCanSendHandle) != pdPASS ||
       xTaskCreate(gimbal_task, "Gimbal_Task", 1024, NULL, osPriorityAboveNormal+1, &xGimbalHandle) != pdPASS ||
       xTaskCreate(remote_control_task, "Remote_Control_Task", 512, NULL, osPriorityAboveNormal, &xRemoteHandle) != pdPASS ||
+      xTaskCreate(imu_task, "BMI088_Task", 2048, NULL, osPriorityAboveNormal+1, NULL) != pdPASS ||
       xTaskCreate(watchdog_task, "Watchdog_Task", 128, NULL, osPriorityAboveNormal+3, NULL) != pdPASS)
   {
     Error_Handler();

@@ -1,5 +1,4 @@
-#include "BSP/BMI088/Accel/bsp_bmi088_accel.h"
-#include "BSP/BMI088/Gyro/bsp_bmi088_gyro.h"
+#include "BSP/BMI088/bsp_bmi088.h"
 #include <cassert>
 #include <cmath>
 #include <cstring>

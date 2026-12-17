@@ -2,7 +2,7 @@
 #define ONBOARD_IMU_TASK_HPP
 
 #include <stdint.h>
-#include "BSP/BMI088/bmi088_static_calibration.h"
+#include "BSP/BMI088/bmi088_config.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -34,6 +34,9 @@ typedef struct
     float calibration_drift_deg_min;
     uint8_t calibration_state;
     uint8_t calibration_progress;
+    float gyro_cal_rad_s[3];        /* Bias- & scale-compensated gyro [X, Y, Z] (rad/s). */
+    float angular_accel_rad_s2[3];  /* 25 Hz LPF angular acceleration d(omega)/dt [X, Y, Z] (rad/s^2). */
+    float add_yaw_rad;              /* Continuous multi-turn unwrapped Yaw (rad). */
 } BMI088_State;
 
 /* Configurable at runtime (0/1); initial value is in bmi088_config.h. */
@@ -44,6 +47,22 @@ extern volatile BMI088_State g_bmi088_state;
 void imu_task(void *argument);
 /* Task-context snapshot; returns whether both sensor streams are fresh. */
 uint8_t BMI088_GetState(BMI088_State *state);
+
+/* Task context only; 34-channel VOFA JustFloat, skips disconnected/busy USB. */
+void BMI088_USB_Send(void);
+/* Read-only HI12 Yaw in degrees; retains the last value if HI12 stops updating. */
+float HI12_USB_GetYawDeg(void);
+
+typedef struct
+{
+    float yaw_deg;
+    float pitch_deg;
+    float roll_deg;
+    float gyro_z_deg_s;
+} HI12_USB_Snapshot;
+
+/* Read-only HI12 Euler angles (deg) and Z angular rate (deg/s); retains last values. */
+void HI12_USB_GetSnapshot(HI12_USB_Snapshot *snapshot);
 
 #ifdef __cplusplus
 }

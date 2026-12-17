@@ -11,15 +11,18 @@ env = os.environ.copy()
 env["PATH"] = str(Path(compiler).parent) + os.pathsep + env.get("PATH", "")
 sources = [
     "tests/bmi088_ekf_test.cpp",
+    "tests/stubs/bmi088_io_stub.cpp",
     "user/core/BSP/BMI088/bsp_bmi088.cpp",
     "user/core/Alg/Basic/alg_basic.cpp",
     "user/core/Alg/Matrix/alg_matrix.cpp",
+    "user/core/Alg/PID/alg_pid.cpp",
     "user/core/Alg/Quaternion/alg_quaternion.cpp",
     "user/core/Alg/Filter/EKF/alg_filter_ekf.cpp",
 ]
 with tempfile.TemporaryDirectory(prefix="bmi088_ekf_") as temp:
     binary = Path(temp) / "bmi088_ekf_test.exe"
     command = [compiler, "-std=c++17", "-O2", "-Wall", "-Wextra", "-Wno-unused-parameter",
+               "-ffunction-sections", "-fdata-sections", "-Wl,--gc-sections",
                "-DBMI088_USE_BOARD_GYRO_CALIBRATION=0", # Analytic cases supply already calibrated SI measurements.
                "-Itests/stubs", "-Iuser/core", *sources, "-o", str(binary)]
     subprocess.run(command, cwd=root, env=env, check=True)

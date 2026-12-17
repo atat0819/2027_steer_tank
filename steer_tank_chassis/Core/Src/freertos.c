@@ -33,7 +33,7 @@
 #include "can_send_task.hpp"
 #include "ui_task.hpp"
 #include "imu_task.hpp"
-#include "bmi088_usb.h"
+#include "../../communication/vision_usb.h"
 
 
 
@@ -165,7 +165,7 @@ void StartDefaultTask(void *argument)
   /* Infinite loop */
   for(;;)
   {
-    BMI088_USB_Send();
+    ChassisVision_SendUsb();
     vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(1));
   }
   /* USER CODE END StartDefaultTask */

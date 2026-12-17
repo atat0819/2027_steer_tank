@@ -24,20 +24,17 @@ public:
 
     InputSource GetSource() const { return source_; }
 
-    /// R 键翻转状态：摩擦轮+拨弹轮开关
     bool IsFrictionOn() const { return r_toggle_on_; }
 
     /// 右键消抖后的原始状态
     bool IsRightButtonHeld() const { return right_button_confirmed_; }
 
-    /// 当前视觉模式固定关闭，保留查询接口供现有云台调用。
-    bool IsVisionMode() const { return false; }
+    /// 键鼠模式下按住右键请求自瞄（切出键鼠时 ResetKeyMouseState 会清零右键状态）。
+    bool IsVisionMode() const { return IsRightButtonHeld(); }
 
     /// 左键消抖后是否按下
     bool IsLeftButtonPressed() const { return left_button_confirmed_; }
 
-    /// 左键按下 → 发射触发（电平判断，任何模式下均可开火，
-    /// 与视觉模式解耦——不需要先进视觉就能点射）
     bool IsFireTriggered() const {
         return IsLeftButtonPressed();
     }
@@ -59,12 +56,11 @@ private:
 
     InputSource source_ = InputSource::Remote;
 
-    // R 键
     bool r_toggle_on_ = false;
     bool prev_confirmed_r_ = false;
     bool prev_raw_r_ = false;
     bool confirmed_r_ = false;
-    uint32_t stable_since_r_ = 0;   // R 键输入稳定的起始 tick
+    uint32_t stable_since_r_ = 0;
 
     bool heat_limit_bypassed_ = false;
     bool prev_confirmed_v_ = false;

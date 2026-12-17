@@ -812,4 +812,6 @@ tank_chassis/boards_communication_uart_485.o: \
   ..\communication\..\user\core\HAL\UART\uart_hal.hpp \
   ..\communication\..\user\core\HAL\UART\interface\uart_bus.hpp \
   ..\communication\..\user\core\HAL\UART\interface\uart_device.hpp \
-  ..\Core\Inc\usart.h
+  ..\Core\Inc\usart.h ..\communication\vision\vision_communication.hpp \
+  ..\communication\vision\..\vision_usb.h \
+  ..\communication\vision\..\..\..\rs485_protocol.hpp

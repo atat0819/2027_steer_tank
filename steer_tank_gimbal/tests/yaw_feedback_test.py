@@ -8,7 +8,7 @@ task = (root / 'RtosTask/can_send_task.cpp').read_text(encoding='utf-8-sig')
 header = (root / 'RtosTask/can_send_task.hpp').read_text(encoding='utf-8-sig')
 dispatcher = (root / 'communication_between_boards/input_dispatcher.cpp').read_text(encoding='utf-8-sig')
 dispatcher = dispatcher.replace('#include "../user/core/BSP/RemoteControl/DT7.hpp"', '')
-assert re.search(r'J4310<1>\s+yaw_motor\s*\(\s*0\s*,\s*\{7\}\s*,\s*\{7\}\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1', task)
+assert re.search(r'J4340<1>\s+yaw_motor\s*\(\s*0\s*,\s*\{7\}\s*,\s*\{7\}\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1', task)
 assert 'extern DM4340_State_t dm4340_state[2]' in header
 assert 'pitch_current_angle = dm4340_state[1].angle_rad;' in task
 assert 'pitch_current_speed = dm4340_state[1].velocity_rads;' in task

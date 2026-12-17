@@ -396,6 +396,11 @@
           <GroupName>Application/User/Core</GroupName>
           <Files>
             <File>
+              <FileName>adc.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\Core\Inc\adc.h</FilePath>
+            </File>
+            <File>
               <FileName>main.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Core/Src/main.c</FilePath>
@@ -460,6 +465,11 @@
                   </Cads>
                 </FileArmAds>
               </FileOption>
+            </File>
+            <File>
+              <FileName>adc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Core\Src\adc.c</FilePath>
             </File>
             <File>
               <FileName>dma.c</FileName>
@@ -863,16 +873,6 @@
                 </FileArmAds>
               </FileOption>
             </File>
-            <File>
-              <FileName>adc.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Core\Src\adc.c</FilePath>
-            </File>
-            <File>
-              <FileName>adc.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\Core\Inc\adc.h</FilePath>
-            </File>
           </Files>
         </Group>
         <Group>
@@ -1135,6 +1135,16 @@
               <FileName>stm32h7xx_hal_exti.c</FileName>
               <FileType>1</FileType>
               <FilePath>../Drivers/STM32H7xx_HAL_Driver/Src/stm32h7xx_hal_exti.c</FilePath>
+            </File>
+            <File>
+              <FileName>stm32h7xx_hal_adc.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Drivers\STM32H7xx_HAL_Driver\Src\stm32h7xx_hal_adc.c</FilePath>
+            </File>
+            <File>
+              <FileName>stm32h7xx_hal_adc_ex.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>..\Drivers\STM32H7xx_HAL_Driver\Src\stm32h7xx_hal_adc_ex.c</FilePath>
             </File>
             <File>
               <FileName>stm32h7xx_hal_fdcan.c</FileName>
@@ -1471,16 +1481,6 @@
                   </Cads>
                 </FileArmAds>
               </FileOption>
-            </File>
-            <File>
-              <FileName>stm32h7xx_hal_adc.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Drivers\STM32H7xx_HAL_Driver\Src\stm32h7xx_hal_adc.c</FilePath>
-            </File>
-            <File>
-              <FileName>stm32h7xx_hal_adc_ex.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\Drivers\STM32H7xx_HAL_Driver\Src\stm32h7xx_hal_adc_ex.c</FilePath>
             </File>
           </Files>
         </Group>
@@ -3052,44 +3052,9 @@
               <FilePath>..\user\core\BSP\BMI088\bsp_bmi088.h</FilePath>
             </File>
             <File>
-              <FileName>bmi088_io.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\user\core\BSP\BMI088\bmi088_io.h</FilePath>
-            </File>
-            <File>
               <FileName>bmi088_config.h</FileName>
               <FileType>5</FileType>
               <FilePath>..\user\core\BSP\BMI088\bmi088_config.h</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_bmi088_accel.cpp</FileName>
-              <FileType>8</FileType>
-              <FilePath>..\user\core\BSP\BMI088\Accel\bsp_bmi088_accel.cpp</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_bmi088_accel.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\user\core\BSP\BMI088\Accel\bsp_bmi088_accel.h</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_bmi088_accel_register.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\user\core\BSP\BMI088\Accel\bsp_bmi088_accel_register.h</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_bmi088_gyro.cpp</FileName>
-              <FileType>8</FileType>
-              <FilePath>..\user\core\BSP\BMI088\Gyro\bsp_bmi088_gyro.cpp</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_bmi088_gyro.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\user\core\BSP\BMI088\Gyro\bsp_bmi088_gyro.h</FilePath>
-            </File>
-            <File>
-              <FileName>bsp_bmi088_gyro_register.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\user\core\BSP\BMI088\Gyro\bsp_bmi088_gyro_register.h</FilePath>
             </File>
             <File>
               <FileName>bmi088_voltage.cpp</FileName>
@@ -3097,19 +3062,9 @@
               <FilePath>..\user\core\BSP\BMI088\bmi088_voltage.cpp</FilePath>
             </File>
             <File>
-              <FileName>bmi088_voltage.h</FileName>
+              <FileName>bmi088_interface.h</FileName>
               <FileType>5</FileType>
-              <FilePath>..\user\core\BSP\BMI088\bmi088_voltage.h</FilePath>
-            </File>
-            <File>
-              <FileName>bmi088_static_calibration.cpp</FileName>
-              <FileType>8</FileType>
-              <FilePath>..\user\core\BSP\BMI088\bmi088_static_calibration.cpp</FilePath>
-            </File>
-            <File>
-              <FileName>bmi088_static_calibration.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\user\core\BSP\BMI088\bmi088_static_calibration.h</FilePath>
+              <FilePath>..\user\core\BSP\BMI088\bmi088_interface.h</FilePath>
             </File>
           </Files>
         </Group>
@@ -3301,16 +3256,6 @@
               <FileType>5</FileType>
               <FilePath>..\RtosTask\imu_task.hpp</FilePath>
             </File>
-            <File>
-              <FileName>bmi088_usb.c</FileName>
-              <FileType>1</FileType>
-              <FilePath>..\RtosTask\bmi088_usb.c</FilePath>
-            </File>
-            <File>
-              <FileName>bmi088_usb.h</FileName>
-              <FileType>5</FileType>
-              <FilePath>..\RtosTask\bmi088_usb.h</FilePath>
-            </File>
           </Files>
         </Group>
         <Group>
@@ -3390,6 +3335,16 @@
               <FileName>boards_communication_uart_485.hpp</FileName>
               <FileType>5</FileType>
               <FilePath>..\communication\boards_communication_uart_485.hpp</FilePath>
+            </File>
+            <File>
+              <FileName>vision_communication.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\communication\vision\vision_communication.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>vision_communication.hpp</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\communication\vision\vision_communication.hpp</FilePath>
             </File>
             <File>
               <FileName>super_cupacitor.cpp</FileName>
