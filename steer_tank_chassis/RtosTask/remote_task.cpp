@@ -33,7 +33,6 @@ static uint8_t uart3_rx_buffer[64];
 static HAL::UART::Data uart3_rx_data{uart3_rx_buffer, sizeof(uart3_rx_buffer)};
 
 BSP::REMOTE_CONTROL::RemoteController remoteController(100);
-BSP::IMAGE_REMOTER::ImageRemoter imageRemoter(100);
 volatile uint16_t local_remote_keyboard = 0U;
 volatile int16_t local_remote_mouse_x = 0;
 volatile bool local_remote_yaw_mouse_active = false;
@@ -41,17 +40,12 @@ volatile uint32_t local_remote_last_tick = 0U;
 volatile bool local_remote_received = false;
 extern DMA_HandleTypeDef hdma_uart5_rx;   // 遥控器
 extern DMA_HandleTypeDef hdma_uart7_rx;   // HI12
-extern DMA_HandleTypeDef hdma_usart1_rx;  // 图传遥控器
-
-// 3. 图传遥控器相关
-static uint8_t image_remote_rx_buffer[64]; // UART1 图传 DMA 接收缓冲区
 
 // ================= UART 库静态缓冲区描述符 =================
 // 对标 CAN 的 Frame 静态分配模式
 static HAL::UART::Data uart5_rx_data;   // 遥控器 DMA+空闲接收
 static HAL::UART::Data uart7_rx_data;   // HI12 DMA+空闲接收
 static HAL::UART::Data uart10_rx_data{servo_rx_buffer, sizeof(servo_rx_buffer)};
-static HAL::UART::Data uart1_rx_data{image_remote_rx_buffer, sizeof(image_remote_rx_buffer)};
 
 // ================= 中断回调函数（只做路由，不写业务逻辑） =================
 
@@ -137,24 +131,6 @@ extern "C" void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t S
             }
         }
     }
-    else if (huart->Instance == USART1) // 图传遥控器
-    {
-        if (HAL_UARTEx_GetRxEventType(huart) == HAL_UART_RXEVENT_HT)
-        {
-            return;
-        }
-        auto &uart1 = HAL::UART::get_uart_bus_instance().get_uart1();
-        if (huart == uart1.get_handle())
-        {
-            HAL::UART::Data rx_data{image_remote_rx_buffer, Size};
-            uart1.trigger_rx_callbacks(rx_data);
-            // 解析完成后重启，避免 DMA 覆盖仍在读取的缓冲区。
-            if (uart1.receive_dma_idle(uart1_rx_data))
-            {
-                __HAL_DMA_DISABLE_IT(&hdma_usart1_rx, DMA_IT_HT);
-            }
-        }
-    }
 }
 
 /**
@@ -232,24 +208,6 @@ extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
         if (HAL::UART::get_uart_bus_instance().get_uart7().receive_dma_idle(uart7_rx_data))
         {
             __HAL_DMA_DISABLE_IT(&hdma_uart7_rx, DMA_IT_HT);
-        }
-    }
-    else if (huart->Instance == USART1) // 图传遥控器
-    {
-        __HAL_UART_DISABLE_IT(huart, UART_IT_RXNE);
-        __HAL_UART_CLEAR_OREFLAG(huart);
-        __HAL_UART_CLEAR_NEFLAG(huart);
-        __HAL_UART_CLEAR_FEFLAG(huart);
-        __HAL_UART_CLEAR_PEFLAG(huart);
-
-        imageRemoter.resetReceiveBuffer();
-        if (HAL_UART_AbortReceive(huart) != HAL_OK)
-        {
-            return;
-        }
-        if (HAL::UART::get_uart_bus_instance().get_uart1().receive_dma_idle(uart1_rx_data))
-        {
-            __HAL_DMA_DISABLE_IT(&hdma_usart1_rx, DMA_IT_HT);
         }
     }
 }
@@ -355,17 +313,6 @@ extern "C" void remote_task(void *argument)
         __HAL_DMA_DISABLE_IT(&hdma_uart7_rx, DMA_IT_HT);
     }
 
-    // ---- 6. USART1 图传遥控器：流式解析 + 启动 DMA 空闲接收 ----
-    auto &uart1 = HAL::UART::get_uart_bus_instance().get_uart1();
-    imageRemoter.resetReceiveBuffer();
-    uart1.register_rx_callback([](const HAL::UART::Data &data) {
-        imageRemoter.parseData(data.buffer, data.size);
-    });
-    if (uart1.receive_dma_idle(uart1_rx_data))
-    {
-        __HAL_DMA_DISABLE_IT(&hdma_usart1_rx, DMA_IT_HT);
-    }
-
     // ---- 7. USART10 舵机：解析绝对角度反馈，定位和查询由图传任务发送 ----
     auto &uart10 = HAL::UART::get_uart_bus_instance().get_uart10();
     uart10.register_rx_callback([](const HAL::UART::Data &data) {
@@ -382,7 +329,6 @@ extern "C" void remote_task(void *argument)
         // 保留裁判系统数据超时判定；其 UART 收发和掉线重连当前已停用。
         RM_RefereeSystem::RM_RefereeSystemDir();
         Chassis485_Send();
-        BMI088_USB_Send();
 
         Watchdog_RecordHeartbeat(WATCHDOG_TASK_REMOTE);
         osDelay(1);

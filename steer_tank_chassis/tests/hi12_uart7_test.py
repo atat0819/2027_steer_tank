@@ -11,12 +11,17 @@ assert "hi14." not in source and "HI14.hpp" not in header
 
 def branch(function):
     start = source.index("else if (huart->Instance == UART7)", source.index(function))
-    end = source.index("else if (huart->Instance == USART1)", start)
+    opening = source.index("{", start)
+    depth = 1
+    end = opening + 1
+    while depth:
+        depth += (source[end] == "{") - (source[end] == "}")
+        end += 1
     return source[start:end].replace("else if", "if", 1)
 
 
 start = source.index("    // ---- 5. UART7")
-startup = source[start:source.index("    // ---- 6. USART1", start)]
+startup = source[start:source.index("    // ---- 7. USART10", start)]
 host = r'''
 #include <cassert>
 #include <cmath>

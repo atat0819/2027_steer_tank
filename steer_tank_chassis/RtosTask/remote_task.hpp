@@ -7,10 +7,8 @@
 #ifdef __cplusplus
 #include "../user/core/BSP/RemoteControl/DT7.hpp"
 #include "../user/core/BSP/IMU/HI12_imu.hpp"
-#include "../user/core/BSP/image_remoter/VT03.hpp"
 
 extern BSP::IMU::HI12_float imu;
-extern BSP::IMAGE_REMOTER::ImageRemoter imageRemoter;
 
 extern "C" {
 
