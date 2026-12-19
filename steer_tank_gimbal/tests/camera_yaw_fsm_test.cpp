@@ -13,6 +13,7 @@ int main()
 {
     Yaw_FSM yaw;
     Struct_Yaw_Input input{};
+    input.pitch_deg = 65.0f;
     input.is_keymouse = true;
     input.enabled = true;
     yaw.Update(input, Rad(23.0f), 90U);
@@ -33,7 +34,9 @@ int main()
     assert(Near(yaw.Get_Target_Angle(), Rad(19.5f)));
     assert(yaw.Limit_Torque(-0.2f, Rad(19.5f)) == 0.0f);
     assert(Near(yaw.Limit_Torque(0.2f, Rad(19.0f)), 0.2f));
-    assert(Near(yaw.Limit_Torque(10.0f, Rad(24.0f)), 7.0f));
+    assert(Near(yaw.Limit_Torque(10.0f, Rad(24.0f)), 10.0f));
+    assert(Near(yaw.Limit_Torque(30.0f, Rad(24.0f)), 27.0f));
+    assert(Near(yaw.Limit_Torque(-30.0f, Rad(24.0f)), -27.0f));
 
     input.mouse_active = false;
     yaw.Update(input, Rad(20.0f), 104U);
@@ -62,7 +65,10 @@ int main()
     yaw.Update(input, NAN, 319U);
     assert(!yaw.Is_Target_Valid());
     yaw.Update(input, Rad(32.0f), 320U);
-    assert(!yaw.Is_Target_Valid());
+    assert(yaw.Is_Target_Valid() && Near(yaw.Get_Target_Angle(), Rad(28.5f)));
+    assert(yaw.Limit_Torque(1.0f, Rad(32.0f)) == 0.0f);
+    assert(yaw.Limit_Torque(-1.0f, Rad(32.0f)) == -1.0f);
+    assert(yaw.Limit_Torque(1.0f, NAN) == 0.0f);
 
     input.is_keymouse = false;
     input.mouse_delta_x = 1000;
@@ -71,4 +77,27 @@ int main()
     input.enabled = false;
     yaw.Update(input, Rad(26.0f), 322U);
     assert(yaw.Get_Mode() == Yaw_FSM::Mode::Stop && !yaw.Is_Target_Valid());
+
+    input.enabled = input.is_keymouse = true;
+    input.pitch_deg = 68.0f;
+    yaw.Update(input, Rad(28.0f), 323U);
+    assert(Near(yaw.Get_Target_Angle(), Rad(28.5f)));
+    input.mouse_delta_x = 0;
+    input.pitch_deg = 47.5f;
+    yaw.Update(input, Rad(28.0f), 324U);
+    assert(Near(yaw.Get_Target_Angle(), Rad(27.375f)));
+    assert(yaw.Limit_Torque(1.0f, Rad(28.0f)) == 0.0f);
+    assert(yaw.Limit_Torque(-1.0f, Rad(28.0f)) == -1.0f);
+    input.mouse_delta_x = -1000;
+    yaw.Update(input, Rad(20.0f), 325U);
+    assert(Near(yaw.Get_Target_Angle(), Rad(20.75f)));
+    assert(yaw.Limit_Torque(-1.0f, Rad(20.0f)) == 0.0f);
+    assert(yaw.Limit_Torque(1.0f, Rad(20.0f)) == 1.0f);
+    input.mouse_active = false;
+    input.pitch_deg = 34.2f;
+    yaw.Update(input, Rad(20.0f), 326U);
+    assert(Near(yaw.Get_Target_Angle(), Rad(21.5f)));
+    input.pitch_deg = NAN;
+    yaw.Update(input, Rad(24.0f), 327U);
+    assert(!yaw.Is_Target_Valid());
 }

@@ -1,4 +1,5 @@
 #include "fdcan_device_impl.hpp"
+#include <utility>
 
 namespace HAL::FDCAN
 {
@@ -25,6 +26,7 @@ static uint32_t fifo_to_notification(uint32_t fifo)
 FdcanDevice::FdcanDevice(FDCAN_HandleTypeDef *handle, uint32_t filter_index, uint32_t fifo)
     : handle_(handle), filter_index_(filter_index), fifo_(fifo)
 {
+    rx_callbacks_.reserve(4);
 }
 
 void FdcanDevice::init()
@@ -63,7 +65,16 @@ bool FdcanDevice::send(const Frame &frame)
     tx_header.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
     tx_header.MessageMarker = static_cast<uint8_t>(frame.mailbox);
 
-    return HAL_FDCAN_AddMessageToTxFifoQ(handle_, &tx_header, frame.data) == HAL_OK;
+    // 多任务可能同时向同一 FDCAN 发送（例如 Yaw 与拨弹轮共用 FDCAN3），
+    // 需保护读 TFQPI 到写 TXBAR 的临界区，避免 Tx FIFO 槽位被抢占覆盖。
+    const uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    const bool ok = (HAL_FDCAN_AddMessageToTxFifoQ(handle_, &tx_header, frame.data) == HAL_OK);
+    if (primask == 0U)
+    {
+        __enable_irq();
+    }
+    return ok;
 }
 
 bool FdcanDevice::receive(Frame &frame)
@@ -125,7 +136,13 @@ void FdcanDevice::register_rx_callback(RxCallback callback)
 {
     if (callback)
     {
-        rx_callbacks_.push_back(callback);
+        const uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        rx_callbacks_.push_back(std::move(callback));
+        if (primask == 0U)
+        {
+            __enable_irq();
+        }
     }
 }
 

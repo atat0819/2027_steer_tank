@@ -10,6 +10,7 @@ struct Struct_Yaw_Input
     bool is_keymouse = false;   // true 为双中键鼠挡，false 为遥控挡。
     bool mouse_active = false;  // 键鼠挡下鼠标 X 是否分配给 Yaw，即右键按住。
     bool reanchor = false;      // 鼠标重新接管时，先以当前编码器角重建目标。
+    float pitch_deg = 0.0f;     // ID8 实际编码器角度(deg)，用于查表。
     int32_t mouse_delta_x = 0;  // 本轮消费的鼠标 X 累计位移，单位为鼠标计数。
 };
 
@@ -32,24 +33,27 @@ public:
     bool Is_Target_Valid() const { return mode_ != Mode::Stop; }
     // torque_nm 为待保护的估算力矩(N·m)，current_angle 为编码器角(rad)。
     float Limit_Torque(float torque_nm, float current_angle) const;
-    // 反馈位于物理端点及容差范围内时返回 true。
-    static bool Is_Feedback_In_Travel(float current_angle);
     // 编码器角到达或超过目标软限位时返回 true。
-    static bool Is_Soft_Limit_Active(float current_angle);
+    bool Is_Soft_Limit_Active(float current_angle) const;
 
 private:
     static constexpr float kDegToRad = 0.017453292519943295f; // 角度转弧度系数。
-    static constexpr float kLeftEndDeg = 19.0f;               // 左侧实测端点，编码器角度(deg)。
-    static constexpr float kRightEndDeg = 29.0f;              // 右侧实测端点，编码器角度(deg)。
     static constexpr float kLimitMarginDeg = 0.5f;             // 目标软限位距离各端点的余量(deg)。
-    static constexpr float kFeedbackToleranceDeg = 0.1f;      // 物理端点之外允许的反馈容差(deg)。
-    static constexpr float kMinAngleRad = (kLeftEndDeg + kLimitMarginDeg) * kDegToRad;  // 目标下限(rad)。
-    static constexpr float kMaxAngleRad = (kRightEndDeg - kLimitMarginDeg) * kDegToRad; // 目标上限(rad)。
     static constexpr float kCenterAngleRad = BoardLink::kYawForwardDeg * kDegToRad;    // 正前方目标角，当前 24°。
     static constexpr float kMouseRadPerCount = 0.025f * kDegToRad; // 鼠标 X 每计数改变的目标角(rad)。
-    static constexpr float kMaxTorqueNm = 7.0f;     // 经过 Limit_Torque 后的力矩幅值上限(N·m)。
-    static_assert(kMinAngleRad < kCenterAngleRad && kCenterAngleRad < kMaxAngleRad,
-                  "Camera Yaw center must be inside the soft limits");
+    static constexpr float kMaxTorqueNm = 27.0f;     // 经过 Limit_Torque 后的力矩幅值上限(N·m)。
+
+    // 未标定占位值！按 Pitch 编码器角升序填写机械端点，不含 0.5° 余量。
+    struct LimitPoint { float pitch_deg, left_deg, right_deg; };
+    static constexpr LimitPoint kLimits[] = {
+        {35.0f, 21.0f, 27.0f},
+        {45.0f, 20.0f, 28.0f},
+        {50.0f, 20.5f, 27.75f},
+        {65.0f, 19.0f, 29.0f},
+    };
+    void Update_Limits(float pitch_deg);
+    float min_angle_rad_ = 0.0f;
+    float max_angle_rad_ = 0.0f;
 
     Mode mode_ = Mode::Stop;       // 当前控制状态。
     float target_angle_ = 0.0f;   // 当前目标编码器角(rad)。

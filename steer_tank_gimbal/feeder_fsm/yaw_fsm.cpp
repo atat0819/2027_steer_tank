@@ -1,6 +1,22 @@
 #include "yaw_fsm.hpp"
 #include <algorithm>
 #include <cmath>
+#include <iterator>
+
+void Yaw_FSM::Update_Limits(float pitch_deg)
+{
+    // 表外沿用最近端点，左右独立插值。
+    unsigned i = 1;
+    while (i + 1 < std::size(kLimits) && pitch_deg > kLimits[i].pitch_deg)
+        ++i;
+    const auto &a = kLimits[i - 1];
+    const auto &b = kLimits[i];
+    const float t = std::clamp((pitch_deg - a.pitch_deg) / (b.pitch_deg - a.pitch_deg), 0.0f, 1.0f);
+    const float left = a.left_deg + t * (b.left_deg - a.left_deg);
+    const float right = a.right_deg + t * (b.right_deg - a.right_deg);
+    min_angle_rad_ = (left + kLimitMarginDeg) * kDegToRad;
+    max_angle_rad_ = (right - kLimitMarginDeg) * kDegToRad;
+}
 
 void Yaw_FSM::Reset()
 {
@@ -13,11 +29,13 @@ void Yaw_FSM::Update(const Struct_Yaw_Input &input, float current_angle, uint32_
     // 限制单次回中推进使用的时间，避免调度间隔过长造成目标突跳。
     const uint32_t elapsed_ms = std::min(now_tick - last_tick_, uint32_t{20U});
     last_tick_ = now_tick;
-    if (!input.enabled || !Is_Feedback_In_Travel(current_angle))
+    if (!input.enabled || !std::isfinite(input.pitch_deg) || !std::isfinite(current_angle))
     {
         Reset();
         return;
     }
+
+    Update_Limits(input.pitch_deg);
 
     // 鼠标接管时锚定当前角，然后累加本周期位移。
     if (input.is_keymouse && input.mouse_active)
@@ -38,26 +56,20 @@ void Yaw_FSM::Update(const Struct_Yaw_Input &input, float current_angle, uint32_
         const float step = CENTER_SPEED_RAD_S * static_cast<float>(elapsed_ms) / 1000.0f;
         target_angle_ += std::clamp(kCenterAngleRad - target_angle_, -step, step);
     }
-    target_angle_ = std::clamp(target_angle_, kMinAngleRad, kMaxAngleRad);
+    target_angle_ = std::clamp(target_angle_, min_angle_rad_, max_angle_rad_);
 }
 
-bool Yaw_FSM::Is_Feedback_In_Travel(float current_angle)
+bool Yaw_FSM::Is_Soft_Limit_Active(float current_angle) const
 {
-    return current_angle >= (kLeftEndDeg - kFeedbackToleranceDeg) * kDegToRad &&
-           current_angle <= (kRightEndDeg + kFeedbackToleranceDeg) * kDegToRad;
-}
-
-bool Yaw_FSM::Is_Soft_Limit_Active(float current_angle)
-{
-    return current_angle <= kMinAngleRad || current_angle >= kMaxAngleRad;
+    return current_angle <= min_angle_rad_ || current_angle >= max_angle_rad_;
 }
 
 float Yaw_FSM::Limit_Torque(float torque_nm, float current_angle) const
 {
-    // 无目标、反馈越界或力矩无效时输出零；软限位处阻止继续向外的力矩。
-    if (!Is_Target_Valid() || !Is_Feedback_In_Travel(current_angle) || !std::isfinite(torque_nm) ||
-        (current_angle <= kMinAngleRad && torque_nm < 0.0f) ||
-        (current_angle >= kMaxAngleRad && torque_nm > 0.0f))
+    // 无目标、反馈无效或力矩无效时输出零；软限位处阻止继续向外的力矩。
+    if (!Is_Target_Valid() || !std::isfinite(current_angle) || !std::isfinite(torque_nm) ||
+        (current_angle <= min_angle_rad_ && torque_nm < 0.0f) ||
+        (current_angle >= max_angle_rad_ && torque_nm > 0.0f))
         return 0.0f;
     return std::clamp(torque_nm, -kMaxTorqueNm, kMaxTorqueNm);
 }

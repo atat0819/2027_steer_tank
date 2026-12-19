@@ -10,8 +10,11 @@
 #include "../user/core/Alg/fire_control/single_shot_heat_limiter.hpp"
 #include "../user/core/Alg/fire_control/friction_shot_detector.hpp"
 
-const uint8_t chassis_motor_idxs[4] = {1, 2, 3, 4};
-BSP::Motor::Dji::GM3508<4> friction_motor(0x200, chassis_motor_idxs, 0x200, HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
+const uint8_t feeder_motor_idxs[1] = {1};
+BSP::Motor::Dji::GM3508<1> feeder_motor(0x200, feeder_motor_idxs, 0x200, HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
+
+const uint8_t friction_motor_idxs[3] = {2, 3, 4};
+BSP::Motor::Dji::GM3508<3> friction_motor(0x200, friction_motor_idxs, 0x200, HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
 
 using Remote = BSP::REMOTE_CONTROL::RemoteController;
 
@@ -320,7 +323,9 @@ else
         }
     }
 }
-friction_motor.setCAN((int16_t)feeder_out, 1);
+feeder_motor.setCAN((int16_t)feeder_out, 1);
+feeder_motor.sendCAN();
+
 friction_motor.setCAN((int16_t)left_out, 2);
 friction_motor.setCAN((int16_t)right_out, 3);
 friction_motor.setCAN((int16_t)bottom_out, 4);
@@ -332,18 +337,23 @@ vTaskDelay(5);
 }
 
 void DJI3508_feedback() {
-    for (int i = 0; i < 4; i++) {
-        uint8_t motor_id = i + 1;
-         dji3508_state[i].multi_angle = friction_motor.getAddAngleDeg(motor_id) ;
-        dji3508_state[i].angle_deg   = friction_motor.getAngleDeg(motor_id);
-        dji3508_state[i].angle_rad   = friction_motor.getAngleRad(motor_id);
-if (motor_id == 1) {
-            dji3508_state[i].velocity_rpm = friction_motor.getVelocityRpm(motor_id) ;
-        } else {
-            dji3508_state[i].velocity_rpm = friction_motor.getVelocityRpm(motor_id);
-        }        dji3508_state[i].velocity_rads  = friction_motor.getVelocityRads(motor_id);
-        dji3508_state[i].current_a     = friction_motor.getCurrent(motor_id);
-        dji3508_state[i].temperature        = friction_motor.getTemperature(motor_id);
+    dji3508_state[0].multi_angle   = feeder_motor.getAddAngleDeg(1);
+    dji3508_state[0].angle_deg     = feeder_motor.getAngleDeg(1);
+    dji3508_state[0].angle_rad     = feeder_motor.getAngleRad(1);
+    dji3508_state[0].velocity_rpm  = feeder_motor.getVelocityRpm(1);
+    dji3508_state[0].velocity_rads = feeder_motor.getVelocityRads(1);
+    dji3508_state[0].current_a     = feeder_motor.getCurrent(1);
+    dji3508_state[0].temperature   = feeder_motor.getTemperature(1);
+
+    for (int i = 1; i < 4; i++) {
+        uint8_t slot = static_cast<uint8_t>(i); // 逻辑槽 1..3 对应物理 ID 2..4
+        dji3508_state[i].multi_angle   = friction_motor.getAddAngleDeg(slot);
+        dji3508_state[i].angle_deg     = friction_motor.getAngleDeg(slot);
+        dji3508_state[i].angle_rad     = friction_motor.getAngleRad(slot);
+        dji3508_state[i].velocity_rpm  = friction_motor.getVelocityRpm(slot);
+        dji3508_state[i].velocity_rads = friction_motor.getVelocityRads(slot);
+        dji3508_state[i].current_a     = friction_motor.getCurrent(slot);
+        dji3508_state[i].temperature   = friction_motor.getTemperature(slot);
     }
 }
 

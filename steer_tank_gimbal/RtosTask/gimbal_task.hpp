@@ -27,7 +27,8 @@ typedef struct
 } DJI3508_State_t;
 extern DJI3508_State_t dji3508_state[4];
 
-extern BSP::Motor::Dji::GM3508<4> friction_motor;
+extern BSP::Motor::Dji::GM3508<1> feeder_motor;
+extern BSP::Motor::Dji::GM3508<3> friction_motor;
 extern float feeder_current_angle;
 
 extern float friction_current_speed_left;

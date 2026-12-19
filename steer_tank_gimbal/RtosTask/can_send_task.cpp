@@ -121,14 +121,15 @@ float pitch_vision_acc_ref = 0.0f;
 
 
 
+// Yaw：控制 CAN ID 0x07，反馈 Master ID 0x17，逻辑槽 1，挂载在 FDCAN3。
 BSP::Motor::DM::J4340<1> yaw_motor(
-    0,{7},{7},HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
+    0,{0x17},{0x07},HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
 static volatile uint8_t yaw_drive_status = 0U;
 static Yaw_FSM yaw_fsm;
 
-// Pitch，物理 CAN ID8 对应逻辑槽 1。
+// Pitch：控制 CAN ID 0x08，反馈 Master ID 0x18，逻辑槽 1，挂载在 FDCAN1。
 BSP::Motor::DM::J4340<1> pitch_motor(
-    0,{8},{8},HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
+    0,{0x18},{0x08},HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
 static volatile uint8_t pitch_drive_status = 0U;
 
 static void UpdatePitchMotorFeedback();
@@ -257,31 +258,39 @@ static uint16_t startup_protect = 0; // 遥控有效且 Pitch 在线时累计的
 	HAL::FDCAN::get_fdcan_bus_instance(); // 触发 FDCAN bus 初始化：HAL_FDCAN_Start + 激活中断通知
 	    auto &fdcan1 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
         auto &fdcan2 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
-    // FDCAN1：Pitch ID8、Yaw ID7。
+        auto &fdcan3 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
+    // FDCAN1：Pitch(Tx 0x08 / Rx 0x18)；FDCAN2：摩擦轮 0x202~0x204；FDCAN3：Yaw(Tx 0x07 / Rx 0x17) 与拨弹轮 0x201。
 
 
     fdcan1.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
-        if (frame.id == 8 && frame.dlc == 8 && !frame.is_extended_id &&
-            !frame.is_remote_frame && (frame.data[0] & 0x0F) == 8)
+        if (frame.id == 0x18 && frame.dlc == 8 && !frame.is_extended_id &&
+            !frame.is_remote_frame && (frame.data[0] & 0x0F) == 0x08)
         {
             pitch_motor.Parse(frame);
             pitch_drive_status = frame.data[0] >> 4;
         }
-        else if (frame.id == 7 && frame.dlc == 8 && !frame.is_extended_id &&
-                 !frame.is_remote_frame && (frame.data[0] & 0x0F) == 7)
+    });
+
+    fdcan2.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
+        if (frame.id >= 0x202 && frame.id <= 0x204 &&
+            frame.dlc == 8 && !frame.is_extended_id && !frame.is_remote_frame)
+        {
+            friction_motor.Parse(frame);
+        }
+    });
+
+    fdcan3.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
+        if (frame.id == 0x17 && frame.dlc == 8 && !frame.is_extended_id &&
+            !frame.is_remote_frame && (frame.data[0] & 0x0F) == 0x07)
         {
             yaw_motor.Parse(frame);
             yaw_drive_status = frame.data[0] >> 4;
         }
-    });
-
-    fdcan2.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
-
-            if (frame.id >= 0x201 && frame.id <= 0x204)
-            {
-                friction_motor.Parse(frame);
-            }
-
+        else if (frame.id == 0x201 && frame.dlc == 8 && !frame.is_extended_id &&
+                 !frame.is_remote_frame)
+        {
+            feeder_motor.Parse(frame);
+        }
     });
 
 // 启动时短暂等待有效的底盘遥控数据；摇杆 -1 是合法值，不用于判断失联。
@@ -393,7 +402,8 @@ vTaskDelay(500); // 等电机上电完成
         {
             Struct_Yaw_Input input{};
             input.is_keymouse = is_keymouse;
-            input.enabled = true;
+            input.enabled = pitch_motor_online;
+            input.pitch_deg = dm4340_state[1].angle_deg;
             input.mouse_active = yaw_mouse.mouse_active;
             input.reanchor = yaw_mouse.reanchor;
             input.mouse_delta_x = yaw_mouse.mouse_delta_x;
@@ -479,7 +489,7 @@ vTaskDelay(500); // 等电机上电完成
                     // 与 Pitch 一样，正常由 MIT 速度反馈闭环，保护触发时改发限幅后的直接力矩。
                     const float estimated_torque = mit_kd * (target_speed - feedback_speed);
                     const float limited_torque = yaw_fsm.Limit_Torque(estimated_torque, feedback_angle);
-                    if (Yaw_FSM::Is_Soft_Limit_Active(feedback_angle) || limited_torque != estimated_torque)
+                    if (yaw_fsm.Is_Soft_Limit_Active(feedback_angle) || limited_torque != estimated_torque)
                     {
                         mit_kd = 0.0f;
                         torque_command = limited_torque;

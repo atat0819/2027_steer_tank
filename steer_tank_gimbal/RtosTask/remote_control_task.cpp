@@ -204,7 +204,9 @@ extern "C" void remote_control_task(void *argument)
             remote.s1 = remote.s2 = 0;
             xQueueOverwrite(remoteDataQueue, &remote);
 
-            friction_motor.setCAN(0, 1);
+            feeder_motor.setCAN(0, 1);
+            feeder_motor.sendCAN();
+
             friction_motor.setCAN(0, 2);
             friction_motor.setCAN(0, 3);
             friction_motor.setCAN(0, 4);

@@ -6,9 +6,16 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 task = (root / 'RtosTask/can_send_task.cpp').read_text(encoding='utf-8-sig')
 header = (root / 'RtosTask/can_send_task.hpp').read_text(encoding='utf-8-sig')
+gimbal = (root / 'RtosTask/gimbal_task.cpp').read_text(encoding='utf-8-sig')
+remote_task = (root / 'RtosTask/remote_control_task.cpp').read_text(encoding='utf-8-sig')
 dispatcher = (root / 'communication_between_boards/input_dispatcher.cpp').read_text(encoding='utf-8-sig')
 dispatcher = dispatcher.replace('#include "../user/core/BSP/RemoteControl/DT7.hpp"', '')
-assert re.search(r'J4340<1>\s+yaw_motor\s*\(\s*0\s*,\s*\{7\}\s*,\s*\{7\}\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1', task)
+assert re.search(r'J4340<1>\s+yaw_motor\s*\(\s*0\s*,\s*\{0x17\}\s*,\s*\{0x07\}\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3', task)
+assert re.search(r'J4340<1>\s+pitch_motor\s*\(\s*0\s*,\s*\{0x18\}\s*,\s*\{0x08\}\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1', task)
+assert re.search(r'GM3508<1>\s+feeder_motor\s*\(\s*0x200\s*,\s*feeder_motor_idxs\s*,\s*0x200\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3', gimbal)
+assert re.search(r'GM3508<3>\s+friction_motor\s*\(\s*0x200\s*,\s*friction_motor_idxs\s*,\s*0x200\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2', gimbal)
+assert 'feeder_motor.setCAN(0, 1);' in remote_task and 'feeder_motor.sendCAN();' in remote_task
+assert 'friction_motor.setCAN(0, 2);' in remote_task and 'friction_motor.setCAN(0, 4);' in remote_task
 assert 'extern DM4340_State_t dm4340_state[2]' in header
 assert 'pitch_current_angle = dm4340_state[1].angle_rad;' in task
 assert 'pitch_current_speed = dm4340_state[1].velocity_rads;' in task
@@ -21,8 +28,12 @@ params = re.search(
     r'ALG::PID::PID yaw_angle_encoder_pid\([^\n]+\);\s+'
     r'float yaw_angle_kd[^\n]+\s+float yaw_center_kd[^\n]+', task
 ).group()
-start = task.index('fdcan1.register_rx_callback(')
-body = task[start:].split('});', 1)[0].split('{', 1)[1]
+def extract_rx(name):
+    start = task.index(f'{name}.register_rx_callback(')
+    return task[start:].split('});', 1)[0].split('{', 1)[1]
+body_fdcan1 = extract_rx('fdcan1')
+body_fdcan2 = extract_rx('fdcan2')
+body_fdcan3 = extract_rx('fdcan3')
 start = task.index('    bool yaw_wait_for_release = false;')
 control_state = task[start:task.index('    // 主循环', start)]
 start = task.index('static void ResetYawControlState()')
@@ -59,7 +70,7 @@ struct Motor {
  float angle = Rad(24.0f), speed = 0.0f;
  float target_speed = 0.0f, mit_kd = 0.0f;
  void Parse(const HAL::FDCAN::Frame&) { ++count; }
- float getAngleDeg(int) { return 24.0f; }
+ float getAngleDeg(int) { return angle / 0.017453292519943295f; }
  float getAngleRad(int) { return angle; }
  float getVelocityRads(int) { return speed; }
  bool isConnected(int, int) { return online; }
@@ -68,7 +79,7 @@ struct Motor {
  void ctrl_Mit(int, float, float speed_command, float, float kd, float command) {
     ++torque_count; target_speed=speed_command; mit_kd=kd; torque=command;
  }
-} pitch_motor, yaw_motor;
+} pitch_motor, yaw_motor, friction_motor, feeder_motor;
 namespace BSP::Motor::DM { template <uint8_t> using DMMotorBase = ::Motor; }
 MOTOR_ENABLE
 uint8_t yaw_drive_status = 0, pitch_drive_status = 0;
@@ -101,14 +112,17 @@ bool g_watchdog_rearm_required = false;
 bool gimbal_remote_offline = false, remote_was_offline = false;
 MotorRecoveryFSM pitch_recovery_fsm;
 void ResetPitchControlState() {}
-void UpdatePitchMotorFeedback() {}
+struct { float angle_deg; } dm4340_state[2];
+void UpdatePitchMotorFeedback() { dm4340_state[1].angle_deg = pitch_motor.getAngleDeg(1); }
 uint32_t tick = 100;
 extern "C" uint32_t HAL_GetTick() { return ++tick; }
 DISPATCHER_IMPL
 #define taskENTER_CRITICAL() ((void)0)
 #define taskEXIT_CRITICAL() ((void)0)
 Gimbal485YawMouseInput Gimbal485_ConsumeYawMouseInput() { return mouse; }
-void receive(const HAL::FDCAN::Frame &frame) { BODY }
+void receive_fdcan1(const HAL::FDCAN::Frame &frame) { BODY_FDCAN1 }
+void receive_fdcan2(const HAL::FDCAN::Frame &frame) { BODY_FDCAN2 }
+void receive_fdcan3(const HAL::FDCAN::Frame &frame) { BODY_FDCAN3 }
 CONTROL_STATE
 void RunControlCycle(MotorRecoveryFSM &yaw_recovery_fsm) {
  // INSERT_CONTROL
@@ -116,6 +130,7 @@ void RunControlCycle(MotorRecoveryFSM &yaw_recovery_fsm) {
  }
 }
 int main() {
+ pitch_motor.angle=Rad(65.0f);
  InputDispatcher dispatcher;
  for (uint8_t s1=Remote::UP; s1<=Remote::MIDDLE; ++s1) {
     for (uint8_t s2=Remote::UP; s2<=Remote::MIDDLE; ++s2) {
@@ -128,14 +143,22 @@ int main() {
             assert(dispatcher.GetSource()==InputSource::Remote);
     }
  }
- HAL::FDCAN::Frame f{}; f.id=7; f.dlc=8; f.data[0]=0x17;
- receive(f); assert(yaw_motor.count==1 && pitch_motor.count==0 && yaw_drive_status==1);
- f.data[0]=0x18; receive(f); assert(yaw_motor.count==1);
- f.data[0]=7; f.dlc=7; receive(f); assert(yaw_motor.count==1);
- f.dlc=8; f.is_extended_id=true; receive(f); assert(yaw_motor.count==1);
- f.is_extended_id=false; f.is_remote_frame=true; receive(f); assert(yaw_motor.count==1);
- f.is_remote_frame=false; f.id=8; receive(f); assert(pitch_motor.count==0);
- f.data[0]=0x18; receive(f); assert(pitch_motor.count==1 && pitch_drive_status==1 && yaw_motor.count==1);
+ HAL::FDCAN::Frame f{}; f.id=0x17; f.dlc=8; f.data[0]=0x17;
+ receive_fdcan1(f); assert(yaw_motor.count==0 && pitch_motor.count==0 && yaw_drive_status==0);
+ receive_fdcan3(f); assert(yaw_motor.count==1 && pitch_motor.count==0 && yaw_drive_status==1);
+ f.data[0]=0x18; receive_fdcan3(f); assert(yaw_motor.count==1);
+ f.data[0]=7; f.dlc=7; receive_fdcan3(f); assert(yaw_motor.count==1);
+ f.dlc=8; f.is_extended_id=true; receive_fdcan3(f); assert(yaw_motor.count==1);
+ f.is_extended_id=false; f.is_remote_frame=true; receive_fdcan3(f); assert(yaw_motor.count==1);
+ f.is_remote_frame=false; f.id=0x18; receive_fdcan3(f); assert(pitch_motor.count==0);
+ receive_fdcan1(f); assert(pitch_motor.count==0);
+ f.data[0]=0x18; receive_fdcan1(f); assert(pitch_motor.count==1 && pitch_drive_status==1 && yaw_motor.count==1);
+ f.id=0x201; receive_fdcan2(f); assert(friction_motor.count==0);
+ receive_fdcan3(f); assert(feeder_motor.count==1 && yaw_motor.count==1);
+ f.id=0x202; receive_fdcan3(f); assert(feeder_motor.count==1);
+ receive_fdcan2(f); assert(friction_motor.count==1);
+ f.id=0x204; receive_fdcan2(f); assert(friction_motor.count==2);
+ f.id=0x205; receive_fdcan2(f); assert(friction_motor.count==2);
 
  MotorRecoveryFSM recovery;
  yaw_center_encoder_pid.setK(10.0f, 0.0f, 0.0f);
@@ -166,10 +189,20 @@ int main() {
  assert(std::fabs(yaw_motor.target_speed - 26.5f*Rad(0.2f)) < 0.00001f);
 
  mouse.mouse_delta_x=1000;
- const float yaw_torque_limit=yaw_fsm.Limit_Torque(20.0f, yaw_motor.angle);
+ const float yaw_torque_limit=27.0f;
  yaw_motor.speed=-yaw_torque_limit/yaw_angle_kd;
  RunControlCycle(recovery);
  assert(yaw_motor.mit_kd==0.0f && std::fabs(yaw_motor.torque-yaw_torque_limit)<0.00001f);
+ pitch_motor.angle=Rad(35.0f);
+ yaw_motor.angle=Rad(28.0f);
+ yaw_motor.speed=0.0f;
+ RunControlCycle(recovery);
+ assert(yaw_motor.mit_kd==0.0f && yaw_motor.torque<0.0f);
+ pitch_motor.online=false;
+ RunControlCycle(recovery);
+ assert(!yaw_fsm.Is_Target_Valid() && yaw_motor.mit_kd==0.0f && yaw_motor.torque==0.0f);
+ pitch_motor.online=true;
+ pitch_motor.angle=Rad(65.0f);
  yaw_motor.angle=Rad(28.5f);
  yaw_motor.speed=-0.2f; // A zero speed request alone would push outward through MIT Kd.
  RunControlCycle(recovery);
@@ -272,21 +305,19 @@ int main() {
  RunControlCycle(recovery);
  assert(yaw_motor.enable_count==4 && yaw_motor.disable_count==4);
  yaw_drive_status=1;
- const float out_of_travel[] = {Rad(-61.7f), Rad(29.2f)};
- for (float angle : out_of_travel) {
+ // Feedback beyond the former fixed limits still allows inward torque.
+ for (float angle : {Rad(-61.7f), Rad(29.2f)}) {
     yaw_motor.angle=angle;
     const int previous_commands=yaw_motor.torque_count;
     RunControlCycle(recovery);
     assert(yaw_motor.enable_count==4 && yaw_motor.disable_count==4);
-    assert(yaw_motor.torque_count==previous_commands+1 && !yaw_fsm.Is_Target_Valid());
-    assert(yaw_motor.target_speed==0.0f && yaw_motor.mit_kd==0.0f && yaw_motor.torque==0.0f);
+    assert(yaw_motor.torque_count==previous_commands+1 && yaw_fsm.Is_Target_Valid());
+    assert(yaw_fsm.Get_Mode()==Yaw_FSM::Mode::Center && yaw_motor.mit_kd==0.0f);
+    assert(angle < Rad(24.0f) ? yaw_motor.torque>0.0f : yaw_motor.torque<0.0f);
  }
  yaw_motor.angle=Rad(26.0f);
- RunControlCycle(recovery);
- assert(yaw_fsm.Get_Mode()==Yaw_FSM::Mode::Center);
- assert(std::fabs(yaw_fsm.Get_Target_Angle()-yaw_motor.angle)<0.00001f);
 
- // Returning from the limit with the right button held reanchors automatically.
+ // Mouse control stays active and keeps the clamped target.
  remoteController.s1=remoteController.s2=3;
  mouse.mouse_active=false;
  RunControlCycle(recovery);
@@ -296,13 +327,13 @@ int main() {
  yaw_motor.angle=Rad(29.2f);
  mouse.mouse_delta_x=100;
  RunControlCycle(recovery);
- assert(yaw_motor.disable_count==4 && !yaw_fsm.Is_Target_Valid());
- assert(yaw_motor.target_speed==0.0f && yaw_motor.mit_kd==0.0f && yaw_motor.torque==0.0f);
+ assert(yaw_motor.disable_count==4 && yaw_fsm.Is_Target_Valid());
+ assert(yaw_motor.mit_kd==0.0f && yaw_motor.torque<0.0f);
  yaw_motor.angle=Rad(26.0f);
  mouse.mouse_delta_x=0;
  RunControlCycle(recovery);
  assert(yaw_motor.disable_count==4 && yaw_fsm.Get_Mode()==Yaw_FSM::Mode::Mouse);
- assert(std::fabs(yaw_fsm.Get_Target_Angle()-yaw_motor.angle)<0.00001f);
+ assert(std::fabs(yaw_fsm.Get_Target_Angle()-Rad(28.5f))<0.00001f);
 
  yaw_motor.angle=std::nanf("");
  RunControlCycle(recovery);
@@ -315,7 +346,7 @@ int main() {
  assert(yaw_motor.disable_count==6 && pitch_motor.disable_count==4);
  assert(RemoteData.s1==0 && RemoteData.s2==0);
 }
-'''.replace('YAW_PARAMS', params).replace('YAW_RESET', yaw_reset).replace('MOTOR_ENABLE', motor_enable).replace('BODY', body).replace(
+'''.replace('YAW_PARAMS', params).replace('YAW_RESET', yaw_reset).replace('MOTOR_ENABLE', motor_enable).replace('BODY_FDCAN1', body_fdcan1).replace('BODY_FDCAN2', body_fdcan2).replace('BODY_FDCAN3', body_fdcan3).replace(
     'CONTROL_STATE', control_state).replace('// INSERT_CONTROL', control).replace('DISPATCHER_IMPL', dispatcher)
 with tempfile.TemporaryDirectory() as tmp:
     source = Path(tmp) / 'test.cpp'
