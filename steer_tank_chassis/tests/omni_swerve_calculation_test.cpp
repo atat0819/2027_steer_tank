@@ -141,6 +141,15 @@ static void swerve()
     float zero[4] = {}, actual[3];
     wrench(parallel, symmetric, zero, radius, wheel_radius, 4, actual);
     near(actual[0],4); near(actual[1],0); near(actual[2],2);
+    // Alternating +/-0.007 rad gives a weak lateral eigenvalue ratio near 5e-5.
+    for (int i = 0; i < 4; ++i)
+        parallel.Set_current_steer_angles(i % 2 ? -0.007f : 0.007f, i);
+    parallel.OmniInvDynamics(4, 1, 0, 1e-3);
+    const double s = std::sin(0.007), c = std::cos(0.007);
+    const double lambda_sq = 4 * (1e-3 * c*c - s*s);
+    for (int i = 0; i < 4; ++i)
+        near(parallel.GetMotorTorque(i), wheel_radius * (4*c / (4*c*c + lambda_sq)
+             + (i % 2 ? -s : s) / (4*s*s + lambda_sq)));
     // Both full-rank and nearly parallel directions must remain finite.
     for (int mode = 0; mode < 2; ++mode)
     {

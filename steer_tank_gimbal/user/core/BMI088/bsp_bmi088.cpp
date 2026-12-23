@@ -59,7 +59,7 @@ bool Class_BMI088_Accel::Init(bool heater_enable)
     const uint8_t config[][2] = {
         {offsetof(Struct_BMI088_Accel_Register, ACC_PWR_CTRL_RW), 0x04},
         {offsetof(Struct_BMI088_Accel_Register, ACC_PWR_CONF_RW), 0x00},
-        {offsetof(Struct_BMI088_Accel_Register, ACC_CONF_RW), 0xac}, // 1600 Hz.
+        {offsetof(Struct_BMI088_Accel_Register, ACC_CONF_RW), 0xab}, // 800 Hz.
         {offsetof(Struct_BMI088_Accel_Register, ACC_RANGE_RW), 0x03}, // +/-24g.
         {offsetof(Struct_BMI088_Accel_Register, INT1_IO_CTRL_RW), 0x08},
         {offsetof(Struct_BMI088_Accel_Register, INT_MAP_DATA_RW), 0x04},
@@ -147,7 +147,7 @@ bool Class_BMI088_Gyro::Init()
     if (!BMI088_IO_Read(false, 0, &id, 1) || id != 0x0f) return false;
     const uint8_t config[][2] = {
         {offsetof(Struct_BMI088_Gyro_Register, GYRO_RANGE_RW), 0x00}, // +/-2000 deg/s.
-        {offsetof(Struct_BMI088_Gyro_Register, GYRO_BANDWODTH_RW), 0x81}, // 2000 Hz.
+        {offsetof(Struct_BMI088_Gyro_Register, GYRO_BANDWODTH_RW), 0x82}, // 1000 Hz, 116 Hz bandwidth.
         {offsetof(Struct_BMI088_Gyro_Register, GYRO_INT_CTRL_RW), 0x80},
         {offsetof(Struct_BMI088_Gyro_Register, INT3_INT4_IO_CONF_RW), 0x0c},
         {offsetof(Struct_BMI088_Gyro_Register, INT3_INT4_IO_MAP_RW), 0x01},
@@ -826,7 +826,7 @@ void Class_BMI088_StaticCalibration::Add_Accel(const float xyz[3], uint64_t time
     const uint64_t previous = Last_Accel;
     Last_Accel = timestamp;
     if (!Sampling() || timestamp < Phase_Start) return;
-    if (previous && (timestamp <= previous || timestamp - previous > 1100)) { Abort(BMI088_CAL_DATA_FAILED); return; }
+    if (previous && (timestamp <= previous || timestamp - previous > 2200)) { Abort(BMI088_CAL_DATA_FAILED); return; }
     const float norm2 = xyz[0]*xyz[0] + xyz[1]*xyz[1] + xyz[2]*xyz[2];
     if (!Cal_Finite(xyz) || norm2 < 64.0f || norm2 > 144.0f) { Abort(BMI088_CAL_MOTION_FAILED); return; }
     Accel_Block.Add(xyz);
@@ -834,7 +834,7 @@ void Class_BMI088_StaticCalibration::Add_Accel(const float xyz[3], uint64_t time
 
 bool Class_BMI088_StaticCalibration::Check_Block(uint64_t now) {
     if (now - Block_Start < CAL_SECOND) return true;
-    if (Gyro_Block.Count < 1900 || Accel_Block.Count < 1500) { Abort(BMI088_CAL_DATA_FAILED); return false; }
+    if (Gyro_Block.Count < 950 || Accel_Block.Count < 750) { Abort(BMI088_CAL_DATA_FAILED); return false; }
     for (unsigned i = 0; i < 3; ++i) {
         if (fabsf(Gyro_Block.Mean[i]) > CAL_RAD ||
             Gyro_Block.M2[i] / (Gyro_Block.Count - 1) > (1.5f*CAL_RAD)*(1.5f*CAL_RAD) ||
@@ -859,7 +859,7 @@ bool Class_BMI088_StaticCalibration::Check_Block(uint64_t now) {
 void Class_BMI088_StaticCalibration::Add_Gyro(const float xyz[3], uint64_t timestamp) {
     if (!Sampling() || timestamp < Phase_Start) return;
     if (!Cal_Finite(xyz)) { Abort(BMI088_CAL_DATA_FAILED); return; }
-    if ((Last_Gyro && (timestamp <= Last_Gyro || timestamp - Last_Gyro > 900)) ||
+    if ((Last_Gyro && (timestamp <= Last_Gyro || timestamp - Last_Gyro > 1800)) ||
         (timestamp > Last_Accel ? timestamp - Last_Accel : Last_Accel - timestamp) > 5000) {
         Abort(BMI088_CAL_DATA_FAILED); return;
     }
@@ -870,7 +870,7 @@ void Class_BMI088_StaticCalibration::Add_Gyro(const float xyz[3], uint64_t times
     Gyro_Total.Add(xyz);
     if (!Check_Block(timestamp)) return;
     if (State == BMI088_CAL_COLLECT && timestamp - Phase_Start >= CAL_FIT_TIME) {
-        if (Gyro_Total.Count < 114000) { Abort(BMI088_CAL_DATA_FAILED); return; }
+        if (Gyro_Total.Count < 57000) { Abort(BMI088_CAL_DATA_FAILED); return; }
         memcpy(Desired_Bias, Gyro_Total.Mean, sizeof(Desired_Bias));
         Pending_Bias = Candidate_Live = true;
         State = BMI088_CAL_VALIDATE;
@@ -915,7 +915,7 @@ void Class_BMI088_StaticCalibration::Add_Yaw(float yaw_rad, uint64_t timestamp) 
         Drift = slope > range ? slope : range;
     }
     if (timestamp - Yaw_Start < CAL_VALIDATION_TIME) return;
-    if (Yaw_Count < 5000 || Gyro_Total.Count < 114000) { Abort(BMI088_CAL_DATA_FAILED); return; }
+    if (Yaw_Count < 5000 || Gyro_Total.Count < 57000) { Abort(BMI088_CAL_DATA_FAILED); return; }
     if (!isfinite(Drift) || Drift > BMI088_CALIBRATION_MAX_DRIFT_DEG_MIN) { Abort(BMI088_CAL_DRIFT_FAILED); return; }
     Validation_Complete = true;
     if (commit) {

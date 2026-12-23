@@ -121,9 +121,9 @@ float pitch_vision_acc_ref = 0.0f;
 
 
 
-// Yaw：控制 CAN ID 0x07，反馈 Master ID 0x17，逻辑槽 1，挂载在 FDCAN3。
+// Yaw：控制 CAN ID 0x07，反馈 Master ID 0x17，逻辑槽 1，挂载在 FDCAN1。
 BSP::Motor::DM::J4340<1> yaw_motor(
-    0,{0x17},{0x07},HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
+    0,{0x17},{0x07},HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
 static volatile uint8_t yaw_drive_status = 0U;
 static Yaw_FSM yaw_fsm;
 
@@ -219,6 +219,7 @@ static bool UpdateMotorEnable(BSP::Motor::DM::DMMotorBase<1> &motor, MotorRecove
 
 void vofa_send(float x1, float x2, float x3, float x4, float x5, float x6);
 void vofa_sendN(const float *data, uint8_t count);
+static void vofa_send_imu(const BMI088_State &bmi);
 
 
 extern "C" void can_send_task(void *argument)
@@ -259,11 +260,17 @@ static uint16_t startup_protect = 0; // 遥控有效且 Pitch 在线时累计的
 	    auto &fdcan1 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
         auto &fdcan2 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
         auto &fdcan3 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
-    // FDCAN1：Pitch(Tx 0x08 / Rx 0x18)；FDCAN2：摩擦轮 0x202~0x204；FDCAN3：Yaw(Tx 0x07 / Rx 0x17) 与拨弹轮 0x201。
+    // FDCAN1：Yaw(Tx 0x07 / Rx 0x17) 与 Pitch(Tx 0x08 / Rx 0x18)；FDCAN2：摩擦轮 0x202~0x204；FDCAN3：拨弹轮 0x201。
 
 
     fdcan1.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
-        if (frame.id == 0x18 && frame.dlc == 8 && !frame.is_extended_id &&
+        if (frame.id == 0x17 && frame.dlc == 8 && !frame.is_extended_id &&
+            !frame.is_remote_frame && (frame.data[0] & 0x0F) == 0x07)
+        {
+            yaw_motor.Parse(frame);
+            yaw_drive_status = frame.data[0] >> 4;
+        }
+        else if (frame.id == 0x18 && frame.dlc == 8 && !frame.is_extended_id &&
             !frame.is_remote_frame && (frame.data[0] & 0x0F) == 0x08)
         {
             pitch_motor.Parse(frame);
@@ -280,14 +287,8 @@ static uint16_t startup_protect = 0; // 遥控有效且 Pitch 在线时累计的
     });
 
     fdcan3.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
-        if (frame.id == 0x17 && frame.dlc == 8 && !frame.is_extended_id &&
-            !frame.is_remote_frame && (frame.data[0] & 0x0F) == 0x07)
-        {
-            yaw_motor.Parse(frame);
-            yaw_drive_status = frame.data[0] >> 4;
-        }
-        else if (frame.id == 0x201 && frame.dlc == 8 && !frame.is_extended_id &&
-                 !frame.is_remote_frame)
+        if (frame.id == 0x201 && frame.dlc == 8 && !frame.is_extended_id &&
+            !frame.is_remote_frame)
         {
             feeder_motor.Parse(frame);
         }
@@ -802,6 +803,7 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
                         feedback.valid_flags == BoardLink::kFeedbackAllValid ? 1U : 0U;
         taskEXIT_CRITICAL();
         Gimbal485_UpdateFeedback(feedback);
+        vofa_send_imu(camera_imu);
 
         Watchdog_RecordHeartbeat(WATCHDOG_TASK_CAN_SEND);
         vTaskDelay(1); // 相对延时 1 个 FreeRTOS tick；实际循环周期还包含本周期执行时间
@@ -872,6 +874,58 @@ void vofa_sendN(const float *data, uint8_t count)
     memcpy(&send_str2[sizeof(float) * count], &tail, sizeof(tail));
 
     CDC_Transmit_HS(send_str2, static_cast<uint16_t>(sizeof(float) * (count + 1)));
+}
+
+// USB JustFloat, CH0..29. Read the latest snapshots without waiting for either sensor.
+static void vofa_send_imu(const BMI088_State &bmi)
+{
+    // Skip HI12 sampling and packing if USB cannot accept this frame.
+    const auto *cdc = static_cast<const USBD_CDC_HandleTypeDef *>(hUsbDeviceHS.pClassData);
+    if (hUsbDeviceHS.dev_state != USBD_STATE_CONFIGURED || !cdc || cdc->TxState != 0) return;
+
+    float ch[30];
+    ch[4] = bmi.online;
+
+    // USART10 DMA/IDLE updates all HI12 fields in interrupt context.
+    taskENTER_CRITICAL();
+    const uint32_t now_ms = HAL_GetTick();
+    const uint32_t rx_ms = imu.GetLastFrameMs();
+    const uint32_t frames = imu.GetFrameCount();
+    ch[9]  = imu.GetAngle(2);
+    ch[10] = imu.GetAngle(1);
+    ch[11] = imu.GetAngle(0);
+    ch[15] = imu.GetGyro(0);
+    ch[16] = imu.GetGyro(1);
+    ch[17] = imu.GetGyro(2);
+    ch[24] = imu.GetAcc(0);
+    ch[25] = imu.GetAcc(1);
+    ch[26] = imu.GetAcc(2);
+    taskEXIT_CRITICAL();
+
+    constexpr float rad_to_deg = 180.0f / kPi;
+    ch[0] = now_ms * 0.001f;                // HAL time, s
+    ch[1] = bmi.gyro_timestamp_us * 1e-6f;  // TIM2, s
+    ch[2] = bmi.accel_timestamp_us * 1e-6f;
+    ch[3] = rx_ms * 0.001f;                 // HI12 valid frame arrival, HAL time, s
+    ch[5] = frames != 0 && now_ms - rx_ms < 100U;
+    for (unsigned i = 0; i < 3; ++i)
+    {
+        ch[6 + i] = bmi.euler_rad[i] * rad_to_deg;          // Yaw, Pitch, Roll
+        ch[12 + i] = bmi.gyro_cal_rad_s[i] * rad_to_deg;   // corrected XYZ, deg/s
+        ch[18 + i] = bmi.gyro_rad_s[i] * rad_to_deg;       // raw XYZ, deg/s
+        ch[21 + i] = bmi.accel_mps2[i];                    // XYZ, m/s^2
+        ch[24 + i] *= 9.80665f;
+    }
+    ch[27] = bmi.temperature_c;
+    ch[28] = static_cast<float>(frames);
+    ch[29] = static_cast<float>(bmi.sample_overruns);
+    vofa_sendN(ch, 30);
+}
+
+void vofa_send_usb_sample(float time_s, float x1, float x2, float x3)
+{
+    const float data[4] = {time_s, x1, x2, x3};
+    vofa_sendN(data, 4);
 }
 
 

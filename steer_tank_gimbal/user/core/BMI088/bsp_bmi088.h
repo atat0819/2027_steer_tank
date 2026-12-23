@@ -176,7 +176,7 @@ protected:
         uint64_t Timestamp = 0;
     };
 
-    // Donor empirical noise models retained as initial tuning at 2000/1600 Hz.
+    // Donor empirical noise models retained as initial tuning from the original 2000/1600 Hz setup.
     const float EKF_Q[9] = {0.865f, 0, 0, 0, 0.975f, 0, 0, 0, 1.077f};
     const float EKF_R[9] = {0.446f, 0, 0, 0, 0.476f, 0, 0, 0, 0.537f};
     bool EKF_Init_Finished_Flag = false;

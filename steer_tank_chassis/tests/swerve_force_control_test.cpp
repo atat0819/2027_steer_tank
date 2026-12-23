@@ -65,6 +65,21 @@ int main() {
         assert(target_speed[i] * std::sin(target_angle[i]) * sign_y[i] > 0.0f);
     }
 
+    // Near-parallel steering: no torque jump across the former 1e-4 cutoff.
+    {
+        const float lateral[3] = {0, 1, 0};
+        float previous = 0;
+        for (int j = 0; j <= 400; ++j) {
+            const float a = j * 0.0001f;
+            const float headings[4] = {a, -a, a, -a};
+            float torque[4];
+            controller.AllocateTorque(lateral, headings, torque);
+            assert(std::isfinite(torque[0]) && std::fabs(torque[0] - previous) < 0.005f);
+            if (j == 70) assert(torque[0] > 0 && torque[0] < 0.15f);
+            previous = torque[0];
+        }
+    }
+
     // 2. AllocateForce 按当前舵角正确分配平动与旋转电流
     float translation[4] = {}, rotation[4] = {}, coordination[4] = {};
     const float force[3] = {40.0f, 0.0f, 0.0f};
@@ -108,86 +123,52 @@ int main() {
     // 4. 零增益必须输出零电流
     for (float &a : angles) a = 0.0f;
     for (float &a : target_angle) a = 0.0f;
-    const float stopped[3] = {};
     const float zero_wheels[4] = {};
     float out[4] = {};
     {
         SwerveForceControl zero_ctrl;
-        for (float &g : zero_ctrl.kp) g = 0.0f;
-        for (float &g : zero_ctrl.kd) g = 0.0f;
         for (float &g : zero_ctrl.wheel_kp) g = 0.0f;
         for (float &g : zero_ctrl.wheel_kd) g = 0.0f;
-        zero_ctrl.Update(forward, stopped, angles, target_angle, zero_wheels, zero_wheels, out);
+        zero_ctrl.Update(angles, target_angle, target_speed, zero_wheels, out);
         for (int i = 0; i < 4; ++i) assert(near(out[i], 0.0f, 1e-6f));
     }
 
-    // 5. 纯上层车体 PD 前馈（关闭下层轮速环）：验证首拍无微分冲击、第二拍 D 项及 Reset
-    {
-        SwerveForceControl body_only;
-        for (float &g : body_only.wheel_kp) g = 0.0f;
-        for (float &g : body_only.wheel_kd) g = 0.0f;
-        body_only.kd[0] = 100.0f;
-        body_only.soft_zone[0] = 0.0f; // 验证纯线性公式值
-        const float v_step[3] = {0.2f, 0.0f, 0.0f};
-        body_only.Update(v_step, stopped, angles, target_angle, zero_wheels, zero_wheels, out);
-        // 首拍 d_err = 0 -> force[0] = 450 * 0.2 = 90 N
-        assert(near(body_only.force[0], 90.0f));
-        for (int i = 0; i < 4; ++i) {
-            assert(near(body_only.wheel_current[i], 0.0f, 1e-6f));
-            assert(near(out[i], body_only.feedforward_current[i], 1e-5f));
-        }
-        // 第二拍误差跳变 +0.1 -> d_err = 0.1 -> force[0] = 450 * 0.3 + 100 * 0.1 = 145 N
-        const float v_step2[3] = {0.3f, 0.0f, 0.0f};
-        body_only.Update(v_step2, stopped, angles, target_angle, zero_wheels, zero_wheels, out);
-        assert(near(body_only.force[0], 145.0f));
-        // Reset 清除微分历史，下一拍首拍 d_err 重新归零
-        body_only.Reset();
-        for (int i = 0; i < 4; ++i) assert(near(body_only.total_current[i], 0.0f, 1e-6f));
-        body_only.Update(v_step, stopped, angles, target_angle, zero_wheels, zero_wheels, out);
-        assert(near(body_only.force[0], 90.0f));
-    }
-
-    // 6. 纯下层轮速 PD 与舵角余弦投影
+    // 轮速环与舵角余弦投影
     {
         SwerveForceControl wheel_only;
-        for (float &g : wheel_only.kp) g = 0.0f;
-        for (float &g : wheel_only.kd) g = 0.0f;
         wheel_only.wheel_soft_zone = 0.0f;
         const float ik_spd[4] = {10.0f, 10.0f, 10.0f, 10.0f};
         const float cur_ang[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         // 0° 全速，60° 半速，90° 归零，120° 截断归零
         const float tgt_ang[4] = {0.0f, kPi / 3.0f, kPi * 0.5f, 2.0f * kPi / 3.0f};
-        wheel_only.Update(stopped, stopped, cur_ang, tgt_ang, ik_spd, zero_wheels, out);
+        wheel_only.Update(cur_ang, tgt_ang, ik_spd, zero_wheels, out);
         assert(near(wheel_only.wheel_target_speed[0], 10.0f));
         assert(near(wheel_only.wheel_target_speed[1], 5.0f));
         assert(near(wheel_only.wheel_target_speed[2], 0.0f, 1e-5f));
         assert(near(wheel_only.wheel_target_speed[3], 0.0f, 1e-5f));
         for (int i = 0; i < 4; ++i) {
-            assert(near(wheel_only.feedforward_current[i], 0.0f, 1e-6f));
-            const float expected_amps = wheel_only.wheel_kp[i] * wheel_only.wheel_target_speed[i] /
-                                        SwerveForceControl::WHEEL_TORQUE_PER_AMP;
+            const float expected_amps = wheel_only.wheel_kp[i] * wheel_only.wheel_target_speed[i];
             assert(near(out[i], expected_amps));
         }
     }
 
-    // 7. 双环叠加与 limit_current 限幅缩放
+    // 各轮独立驱动、制动、复位及限流
     {
-        SwerveForceControl dual;
-        const float v_big[3] = {5.0f, 0.0f, 0.0f};
+        SwerveForceControl drive;
         const float ik_spd[4] = {40.0f, 40.0f, 40.0f, 40.0f};
-        dual.Update(v_big, stopped, angles, target_angle, ik_spd, zero_wheels, out, false);
+        const float measured[4] = {38.0f, 42.0f, 40.0f, 39.0f};
+        drive.Update(angles, target_angle, ik_spd, measured, out);
         for (int i = 0; i < 4; ++i) {
-            assert(near(dual.total_current[i], dual.feedforward_current[i] + dual.wheel_current[i], 1e-4f));
-            assert(near(out[i], dual.total_current[i], 1e-4f));
+            assert(near(out[i], drive.wheel_current[i]));
         }
-        assert(near(dual.output_scale, 1.0f, 1e-6f));
-
-        dual.Reset();
-        dual.Update(v_big, stopped, angles, target_angle, ik_spd, zero_wheels, out, true);
+        assert(out[0] > 0 && out[1] < 0 && out[2] == 0 && out[3] > 0);
+        drive.Reset();
+        for (float current : drive.wheel_current) assert(current == 0.0f);
+        drive.Update(angles, target_angle, ik_spd, zero_wheels, out, true);
         float max_abs = 0.0f;
         for (int i = 0; i < 4; ++i) max_abs = std::fmax(max_abs, std::fabs(out[i]));
         assert(near(max_abs, SwerveForceControl::MAX_CURRENT, 1e-3f));
-        assert(dual.output_scale < 1.0f && dual.output_scale > 0.0f);
+        assert(drive.output_scale < 1.0f && drive.output_scale > 0.0f);
     }
 
     // 8. GetCurrentComponents：在多组舵角（含秩亏并行与近平行病态舵角）与非对称轮速下验证三向正交性、零空间性及偏航力矩隔离
@@ -198,30 +179,30 @@ int main() {
             std::atan2(-SwerveForceControl::HALF_WIDTH, -SwerveForceControl::HALF_LENGTH),
             std::atan2(SwerveForceControl::HALF_WIDTH, -SwerveForceControl::HALF_LENGTH),
         };
-        const float test_angles[6][4] = {
+        const float test_angles[7][4] = {
             {0.0f, 0.0f, 0.0f, 0.0f},
             {kPi * 0.5f, kPi * 0.5f, kPi * 0.5f, kPi * 0.5f},
             {kPi * 0.25f, kPi * 0.25f, kPi * 0.25f, kPi * 0.25f},
             {azimuth[0] + kPi * 0.5f, azimuth[1] + kPi * 0.5f, azimuth[2] + kPi * 0.5f, azimuth[3] + kPi * 0.5f},
             {0.3f, -0.5f, 1.1f, 2.2f},
             {0.1f, -0.1f, 0.1f, -0.1f},
+            {-0.017f, -0.0092f, -0.0115f, 3.1453f},
         };
         const float v_req[3] = {1.2f, -0.4f, 0.8f};
-        const float v_fb[3] = {0.2f, 0.1f, -0.1f};
         const float meas_wheel[4] = {-8.0f, 15.0f, -3.0f, 11.0f}; // 非对称实测轮速激励出非零 coordination
 
-        for (int cfg = 0; cfg < 6; ++cfg) {
+        for (int cfg = 0; cfg < 7; ++cfg) {
             SwerveForceControl c;
             float tgt_a[4] = {}, ik_s[4] = {};
             c.InverseKinematics(v_req, test_angles[cfg], tgt_a, ik_s);
-            c.Update(v_req, v_fb, test_angles[cfg], tgt_a, ik_s, meas_wheel, out, false);
+            c.Update(test_angles[cfg], tgt_a, ik_s, meas_wheel, out, false);
             c.GetCurrentComponents(test_angles[cfg], translation, rotation, coordination);
 
             float max_coord = 0.0f;
             float dot_tr = 0.0f, dot_tc = 0.0f, dot_rc = 0.0f;
             float norm_t = 0.0f, norm_r = 0.0f, norm_c = 0.0f, norm_tot = 0.0f;
             for (int i = 0; i < 4; ++i) {
-                assert(near(translation[i] + rotation[i] + coordination[i], c.total_current[i], 1e-4f));
+                assert(near(translation[i] + rotation[i] + coordination[i], c.wheel_current[i], 1e-4f));
                 max_coord = std::fmax(max_coord, std::fabs(coordination[i]));
                 dot_tr += translation[i] * rotation[i];
                 dot_tc += translation[i] * coordination[i];
@@ -229,7 +210,7 @@ int main() {
                 norm_t += translation[i] * translation[i];
                 norm_r += rotation[i] * rotation[i];
                 norm_c += coordination[i] * coordination[i];
-                norm_tot += c.total_current[i] * c.total_current[i];
+                norm_tot += c.wheel_current[i] * c.wheel_current[i];
             }
             assert(max_coord > 0.01f);
             assert(std::fabs(dot_tr) <= 1e-2f + 2e-3f * std::sqrt(norm_t * norm_r));
@@ -239,7 +220,7 @@ int main() {
 
             float w_coord[3] = {}, w_tot[3] = {}, w_trans[3] = {}, w_rot[3] = {};
             compute_wrench(coordination, test_angles[cfg], w_coord);
-            compute_wrench(c.total_current, test_angles[cfg], w_tot);
+            compute_wrench(c.wheel_current, test_angles[cfg], w_tot);
             compute_wrench(translation, test_angles[cfg], w_trans);
             compute_wrench(rotation, test_angles[cfg], w_rot);
 
@@ -266,9 +247,11 @@ int main() {
 
     // 9. ApplyAllocationScale 只更新可观测量，不影响无积分增益
     controller.Reset();
+    const auto gains_before = controller;
     controller.ApplyAllocationScale(0.35f, 0.80f);
     assert(near(controller.output_scale, 0.35f, 1e-6f));
-    assert(controller.kp[0] == 450.0f && controller.wheel_kp[0] == 0.25f);
+    for (int i = 0; i < 4; ++i)
+        assert(near(controller.wheel_kp[i], gains_before.wheel_kp[i], 1e-6f));
 
     // 10. 微速死区锁舵角：抗漂移保持、真实位置锁定、0<->2π 过圈连续、单轮 ICR 锁定与解锁再锁
     {
@@ -278,22 +261,20 @@ int main() {
         float tgt_ang[4] = {}, tgt_spd[4] = {};
 
         // 10.1 微速漂移（轮端角速度 < 0.35 rad/s）：四轮均锁定至初始角度且目标轮速清零，不随零漂方向乱转
-        const float drift1[3] = {0.015f, -0.012f, 0.01f};
-        const float drift2[3] = {-0.01f, 0.018f, -0.02f};
+        const float drift1[3] = {0.009f, -0.007f, 0.01f};
+        const float drift2[3] = {-0.006f, 0.010f, -0.02f};
         lock_ctrl.InverseKinematics(drift1, live_angles, tgt_ang, tgt_spd);
         for (int i = 0; i < 4; ++i) {
             assert(lock_ctrl.steer_locked[i]);
             assert(near(tgt_spd[i], 0.0f, 1e-6f));
             assert(near(tgt_ang[i], init_angles[i], 1e-5f));
         }
-        // 死区内静止反馈应输出零电流；但若车体仍在滑行（非零反馈），仍应产生主动制动阻尼力
-        lock_ctrl.Update(drift1, stopped, live_angles, tgt_ang, tgt_spd, zero_wheels, out);
-        for (int axis = 0; axis < 3; ++axis) assert(near(lock_ctrl.force[axis], 0.0f, 1e-6f));
-        for (int i = 0; i < 4; ++i) assert(near(out[i], 0.0f, 1e-6f));
-
-        const float coasting_fb[3] = {0.3f, 0.0f, 0.0f};
-        lock_ctrl.Update(drift1, coasting_fb, live_angles, tgt_ang, tgt_spd, zero_wheels, out);
-        assert(lock_ctrl.force[0] < -1.0f);
+        // 零速目标下，静止时无电流，滑行时各轮独立制动。
+        lock_ctrl.Update(live_angles, tgt_ang, tgt_spd, zero_wheels, out);
+        for (float current : out) assert(current == 0.0f);
+        const float coasting[4] = {3, -2, 1, -4};
+        lock_ctrl.Update(live_angles, tgt_ang, tgt_spd, coasting, out);
+        for (int i = 0; i < 4; ++i) assert(out[i] * coasting[i] < 0);
 
         // 10.2 真实位置锁定：被外力扰动偏离后仍指向锁定瞬间舵角，不发生跟随漂移
         live_angles[0] = 0.48f;

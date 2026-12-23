@@ -43,8 +43,8 @@ extern float yaw_offset_deg;
 // 底盘功率模型预测值，单位W，由控制任务更新，供UI显示。
 extern float chassis_power_pred;
 
-// 六通道USB CDC JustFloat，保留现有调试调用方式。
-extern void vofa_send(float x1, float x2, float x3, float x4, float x5, float x6);
+// 六通道 UART7 DMA JustFloat，保留现有调试调用方式。
+extern void vofa_send(float x1, float x2, float x3, float x4, float x5, float x6, float x7, float x8);
 // USB CDC JustFloat，最多31通道；未连接或忙时跳过，不阻塞控制任务。
 void vofa_sendN(const float *data, uint8_t count);
 

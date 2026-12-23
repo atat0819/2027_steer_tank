@@ -30,7 +30,7 @@ void Chassis_FSM::Init()
  *   s1=上, s2=中 -> JOYSTICK_ROTATE（遥控）
  *   s1=上, s2=下 -> JOYSTICK_ROTATE（遥控）
  *   s1=中, s2=上 -> JOYSTICK_ROTATE（遥控）
- *   s1=中, s2=中 -> 图传目标到位时 GYRO_SPIN，否则 MOUSE_ROTATE（失效则 STOP）
+ *   s1=中, s2=中 -> Ctrl 切换 GYRO_SPIN / MOUSE_ROTATE（失效则 STOP）
  *   s1=中, s2=下 -> JOYSTICK_ROTATE（遥控）
  *   s1=下, s2=上 -> JOYSTICK_ROTATE（遥控）
  *   s1=下, s2=中 -> JOYSTICK_ROTATE（遥控）
@@ -38,16 +38,16 @@ void Chassis_FSM::Init()
  *   离线         -> STOP（停止）
  */
 void Chassis_FSM::StateUpdate(uint8_t s1, uint8_t s2, bool equipment_online,
-                              bool keyboard_valid, bool transfer_image_at_target,
+                              bool keyboard_valid, bool gyro_ready,
                               bool ctrl_pressed)
 {
     Enum_Chassis_Mode target_mode;
     const bool keymouse = equipment_online && keyboard_valid && s1 == 3 && s2 == 3;
-    if (!keymouse || !transfer_image_at_target)
+    if (!keymouse || !gyro_ready)
         gyro_requested = false;
     else if (was_keymouse && ctrl_pressed && !ctrl_was_pressed)
         gyro_requested = !gyro_requested;
-    // 不缓存未到位时的按键；进入键鼠时已按住Ctrl也不能触发。
+    // 不缓存 自旋条件未满足时的按键；进入键鼠时已按住Ctrl也不能触发。
     ctrl_was_pressed = ctrl_pressed;
     was_keymouse = keymouse;
 
@@ -148,6 +148,16 @@ float Chassis_FSM::Get_wz_cmd(float yaw_offset_rad, float right_stick_x,
         return 0.0f;
     default:
         return 0.0f;
+    }
+}
+
+void Chassis_FSM::Apply_Gyro_Offset(float target[3]) const
+{
+    if (current_mode == CHASSIS_GYRO_SPIN)
+    {
+        // 图传点速度转为底盘中心速度：v_center = v_image - ω × r，单位 m/s。
+        target[0] += target[2] * (GYRO_CENTER_Y_MM * 0.001f);
+        target[1] -= target[2] * (GYRO_CENTER_X_MM * 0.001f);
     }
 }
 

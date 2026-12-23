@@ -49,6 +49,8 @@ namespace BSP::IMU
                                 {
                                     ParseFrame(rx_buffer);
                                     this->updateTimestamp();
+                                    last_frame_ms = HAL_GetTick();
+                                    ++frame_count;
                                     rx_size = 0U;
                                     break;
                                 }
@@ -67,7 +69,13 @@ namespace BSP::IMU
                 rx_size = 0U;
             }
 
+            uint32_t GetFrameCount() const { return frame_count; }
+            uint32_t GetLastFrameMs() const { return last_frame_ms; }
+
         private:
+            uint32_t frame_count = 0;
+            uint32_t last_frame_ms = 0;
+
             void ParseFrame(uint8_t *pData)
             {
                     // 解析加速度数据 (单位: g)

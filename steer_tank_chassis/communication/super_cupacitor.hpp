@@ -66,7 +66,7 @@ public:
     // ======================================================
 
     /**
-     * @brief 通过 FDCAN1 向超级电容发送控制数据 (CAN ID: 0x666)
+     * @brief 通过 FDCAN3 向超级电容发送控制数据 (CAN ID: 0x666)
      * @param level_power 等级功率 (W)
      * @param super_cap_cmd 超电指令 (0=开启, 1=关闭)
      * @param communication_energy 缓冲能量 (J), 建议范围 0~60

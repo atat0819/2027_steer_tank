@@ -23,7 +23,8 @@ bool remote_enabled=true,valid_switches=true,imu_online_stub=true;
 uint8_t yaw_drive_status=1,pitch_drive_status=1;
 unsigned startup_protect=500;
 struct BMI088_State { float quaternion[4]; } imu_state{{2,0,0,0}};
-uint8_t BMI088_GetState(BMI088_State *out) { *out=imu_state; return imu_online_stub; }
+const BMI088_State *snapshot;
+uint8_t BMI088_GetState(BMI088_State *out) { snapshot=out; *out=imu_state; return imu_online_stub; }
 struct Motor {
     float angle;
     bool online=true;
@@ -33,6 +34,7 @@ struct Motor {
 struct { bool held=true; bool IsRightButtonHeld() { return held; } } input_dispatcher;
 BoardLink::GimbalData captured;
 void Gimbal485_UpdateFeedback(const BoardLink::GimbalData &data) { captured=data; }
+void vofa_send_imu(const BMI088_State &bmi) { assert(&bmi==snapshot); }
 void sample() {
 SAMPLE
 }

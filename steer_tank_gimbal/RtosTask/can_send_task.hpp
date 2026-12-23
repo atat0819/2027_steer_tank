@@ -38,6 +38,8 @@ extern float pitch_target_speed ; // 来自pid计算的目标速度
 
 
 void vofa_sendN(const float *data, uint8_t count);
+// USB JustFloat 四通道：时间(s)、x1、x2、x3；后三项的含义和单位由调用方指定。
+void vofa_send_usb_sample(float time_s, float x1, float x2, float x3);
 void vofa_send(float x1, float x2, float x3, float x4, float x5, float x6);
 
 

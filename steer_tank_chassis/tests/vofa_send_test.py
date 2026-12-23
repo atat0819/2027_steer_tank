@@ -1,4 +1,4 @@
-"""Check real six-channel and array VOFA APIs use persistent USB buffers."""
+"""Check the VOFA array API uses persistent USB buffers."""
 from pathlib import Path
 import re
 import subprocess
@@ -36,23 +36,23 @@ void CDC_Transmit_HS(uint8_t *data,uint16_t length) {
     assert(critical==1); active=data; size=length; ++sends; cdc.TxState=1;
 }
 void vofa_sendN(const float *,uint8_t);
-''' + six + usb + r'''
+''' + usb + r'''
 int main() {
-    vofa_send(1,2,3,4,5,6); assert(sends==0 && critical==0);
-    hUsbDeviceHS.dev_state=USBD_STATE_CONFIGURED;
-    vofa_send(1,2,3,4,5,6); assert(sends==0 && critical==0);
-    hUsbDeviceHS.pClassData=&cdc;
-    vofa_send(1,2,3,4,5,6); assert(sends==1 && size==28 && critical==0);
     const float first[6]={1,2,3,4,5,6};
+    vofa_sendN(first,6); assert(sends==0 && critical==0);
+    hUsbDeviceHS.dev_state=USBD_STATE_CONFIGURED;
+    vofa_sendN(first,6); assert(sends==0 && critical==0);
+    hUsbDeviceHS.pClassData=&cdc;
+    vofa_sendN(first,6); assert(sends==1 && size==28 && critical==0);
     const uint8_t tail[4]={0,0,0x80,0x7F};
     assert(std::memcmp(active,first,sizeof(first))==0);
     assert(std::memcmp(active+sizeof(first),tail,4)==0);
     uint8_t saved[28]; std::memcpy(saved,active,28);
-    vofa_send(7,8,9,10,11,12);
+    const float next[6]={-1.25f,0,3.5f,-4,5,6};
+    vofa_sendN(next,6);
     assert(sends==1 && std::memcmp(active,saved,28)==0);
     cdc.TxState=0;
-    vofa_send(-1.25f,0,3.5f,-4,5,6);
-    const float next[6]={-1.25f,0,3.5f,-4,5,6};
+    vofa_sendN(next,6);
     assert(sends==2 && std::memcmp(active,next,sizeof(next))==0);
     cdc.TxState=0;
     float values[24]; for(unsigned i=0;i<24;++i) values[i]=i-7.25f;

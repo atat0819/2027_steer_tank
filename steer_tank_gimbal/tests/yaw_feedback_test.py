@@ -10,7 +10,7 @@ gimbal = (root / 'RtosTask/gimbal_task.cpp').read_text(encoding='utf-8-sig')
 remote_task = (root / 'RtosTask/remote_control_task.cpp').read_text(encoding='utf-8-sig')
 dispatcher = (root / 'communication_between_boards/input_dispatcher.cpp').read_text(encoding='utf-8-sig')
 dispatcher = dispatcher.replace('#include "../user/core/BSP/RemoteControl/DT7.hpp"', '')
-assert re.search(r'J4340<1>\s+yaw_motor\s*\(\s*0\s*,\s*\{0x17\}\s*,\s*\{0x07\}\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3', task)
+assert re.search(r'J4340<1>\s+yaw_motor\s*\(\s*0\s*,\s*\{0x17\}\s*,\s*\{0x07\}\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1', task)
 assert re.search(r'J4340<1>\s+pitch_motor\s*\(\s*0\s*,\s*\{0x18\}\s*,\s*\{0x08\}\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1', task)
 assert re.search(r'GM3508<1>\s+feeder_motor\s*\(\s*0x200\s*,\s*feeder_motor_idxs\s*,\s*0x200\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3', gimbal)
 assert re.search(r'GM3508<3>\s+friction_motor\s*\(\s*0x200\s*,\s*friction_motor_idxs\s*,\s*0x200\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2', gimbal)
@@ -144,12 +144,12 @@ int main() {
     }
  }
  HAL::FDCAN::Frame f{}; f.id=0x17; f.dlc=8; f.data[0]=0x17;
- receive_fdcan1(f); assert(yaw_motor.count==0 && pitch_motor.count==0 && yaw_drive_status==0);
- receive_fdcan3(f); assert(yaw_motor.count==1 && pitch_motor.count==0 && yaw_drive_status==1);
- f.data[0]=0x18; receive_fdcan3(f); assert(yaw_motor.count==1);
- f.data[0]=7; f.dlc=7; receive_fdcan3(f); assert(yaw_motor.count==1);
- f.dlc=8; f.is_extended_id=true; receive_fdcan3(f); assert(yaw_motor.count==1);
- f.is_extended_id=false; f.is_remote_frame=true; receive_fdcan3(f); assert(yaw_motor.count==1);
+ receive_fdcan3(f); assert(yaw_motor.count==0 && pitch_motor.count==0 && yaw_drive_status==0);
+ receive_fdcan1(f); assert(yaw_motor.count==1 && pitch_motor.count==0 && yaw_drive_status==1);
+ f.data[0]=0x18; receive_fdcan1(f); assert(yaw_motor.count==1);
+ f.data[0]=7; f.dlc=7; receive_fdcan1(f); assert(yaw_motor.count==1);
+ f.dlc=8; f.is_extended_id=true; receive_fdcan1(f); assert(yaw_motor.count==1);
+ f.is_extended_id=false; f.is_remote_frame=true; receive_fdcan1(f); assert(yaw_motor.count==1);
  f.is_remote_frame=false; f.id=0x18; receive_fdcan3(f); assert(pitch_motor.count==0);
  receive_fdcan1(f); assert(pitch_motor.count==0);
  f.data[0]=0x18; receive_fdcan1(f); assert(pitch_motor.count==1 && pitch_drive_status==1 && yaw_motor.count==1);

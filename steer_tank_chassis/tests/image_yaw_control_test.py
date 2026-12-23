@@ -55,6 +55,8 @@ ALG::PID::PID image_yaw_speed_pid = {.1f,0,0,.2f,0,0};
 Class_Image_Yaw_FSM image_yaw_fsm;
 bool yaw_calibrated=true;
 Enum_Image_Yaw_State last_yaw_state=IMAGE_YAW_DISABLED;
+enum { WATCHDOG_TASK_TRANSFER_IMAGE };
+void Watchdog_RecordHeartbeat(int) {}
 void cycle(uint32_t now) { MOTOR_BLOCK }
 void near(float a,float b) { assert(std::fabs(a-b)<.0001f); }
 void transform_test() {

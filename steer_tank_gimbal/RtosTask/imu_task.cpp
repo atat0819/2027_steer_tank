@@ -32,6 +32,7 @@ BMI088_State task_state = {};
 volatile uint32_t transfer_errors;
 volatile uint32_t sample_overruns;
 QueueHandle_t sample_queue;
+TaskHandle_t imu_handle;
 /* SPI2 共享总线流式采集与仲裁状态：加速度(PC0)与陀螺仪(PC3)共用 SPI2，通过 active_kind/pending 排队串行收发。 */
 volatile bool streaming;
 volatile SampleKind active_kind = None;
@@ -52,16 +53,25 @@ float prev_yaw_rad = 0.0f;
 alignas(32) uint8_t spi_tx[32];
 alignas(32) uint8_t spi_rx[32];
 
+// SPI2、DMA 和 DRDY 同为优先级 6。保留外层更严格的屏蔽，允许优先级 5 的 CAN 响应。
+uint32_t MaskImuIrqs()
+{
+    const uint32_t previous = __get_BASEPRI();
+    __set_BASEPRI_MAX(6U << (8U - __NVIC_PRIO_BITS));
+    __DSB();
+    __ISB();
+    return previous;
+}
+
 /* 读取 1 MHz 的 32 位 TIM2 计数器并自动累加高 32 位溢出演进，拼成单调不回绕的 64 位微秒时钟。 */
 uint64_t NowUs()
 {
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t interrupt_mask = MaskImuIrqs();
     const uint32_t count = TIM2->CNT;
     if (count < clock_previous) clock_epoch += (1ULL << 32);
     clock_previous = count;
     const uint64_t result = clock_epoch + count;
-    __set_PRIMASK(interrupt_mask);
+    __set_BASEPRI(interrupt_mask);
     return result;
 }
 
@@ -152,7 +162,7 @@ void CommitState()
 /* SPI2 总线 DMA 仲裁调度器：按时间最早优先原则发出待处理的 Gyro / Accel / Temperature DMA 读取。 */
 void KickTransfer()
 {
-    // Called with interrupts masked, or by a non-preempting priority-5 ISR.
+    // Called with interrupts masked, or by a non-preempting priority-6 ISR.
     if (!streaming || active_kind != None) return;
     // H7 EOT may precede the TX-DMA IRQ; leave pending requests for the task.
     if (HAL_SPI_GetState(&hspi2) != HAL_SPI_STATE_READY ||
@@ -195,47 +205,43 @@ void StopStreaming()
     ApplyCalibrationBias();
     online_zupt.Reset();
     prev_gyro_cal_us = 0;
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t interrupt_mask = MaskImuIrqs();
     streaming = false;
     BMI088_IO_SetHeaterDuty(0);
     memset(pending, 0, sizeof(pending));
-    __set_PRIMASK(interrupt_mask);
+    __set_BASEPRI(interrupt_mask);
     HAL_SPI_Abort(&hspi2);
     // SPI_DMAError clears CFG1 request bits before the user callback. In that
     // case HAL_SPI_Abort may skip a still-busy partner DMA stream entirely.
     if (HAL_DMA_GetState(hspi2.hdmarx) != HAL_DMA_STATE_READY) HAL_DMA_Abort(hspi2.hdmarx);
     if (HAL_DMA_GetState(hspi2.hdmatx) != HAL_DMA_STATE_READY) HAL_DMA_Abort(hspi2.hdmatx);
-    const uint32_t finish_mask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t finish_mask = MaskImuIrqs();
     active_kind = None;
     DeselectAll();
     BMI088_IO_SetHeaterDuty(0);
-    __set_PRIMASK(finish_mask);
+    __set_BASEPRI(finish_mask);
 }
 
 /* 启动异步流采集：初始化完成后挂起首拍全量采样，触发首次 DMA 链式读取。 */
 void StartStreaming()
 {
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t interrupt_mask = MaskImuIrqs();
     const uint64_t now = NowUs();
     pending[Accel] = pending[Gyro] = pending[Temperature] = true;
     pending_timestamp[Accel] = pending_timestamp[Gyro] = pending_timestamp[Temperature] = now;
     streaming = true;
     KickTransfer();
-    __set_PRIMASK(interrupt_mask);
+    __set_BASEPRI(interrupt_mask);
 }
 
 /* 挂起一次芯片温度读取请求（在 128 ms 温控周期内由主循环调用）。 */
 void RequestTemperature(uint64_t now)
 {
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t interrupt_mask = MaskImuIrqs();
     pending[Temperature] = true;
     pending_timestamp[Temperature] = now;
     KickTransfer();
-    __set_PRIMASK(interrupt_mask);
+    __set_BASEPRI(interrupt_mask);
 }
 
 /* 解码单包传感器原始字节，并分发至四元数 EKF、静态校准器与在线零偏跟踪器(ZUPT)。 */
@@ -368,14 +374,14 @@ void BMI088_IO_DelayMs(uint32_t milliseconds)
 /* 设置加热电阻 PWM 占空比（TIM3_CH4）：强制联锁流状态、加热开关与有效供电电压，异常一律输出 0。 */
 void BMI088_IO_SetHeaterDuty(uint16_t compare)
 {
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
+    // ADC DMA 的优先级为 5，电压联锁和 PWM 写入必须同时保护。
+    const uint32_t interrupt_mask = portSET_INTERRUPT_MASK_FROM_ISR();
     if (!streaming || g_bmi088_heater_enable == 0) compare = 0;
     float voltage;
     if (compare != 0 && !BMI088_IO_GetSupplyVoltage(&voltage)) compare = 0;
     if (compare > BMI088_HEATER_MAX_COMPARE) compare = BMI088_HEATER_MAX_COMPARE;
     __HAL_TIM_SET_COMPARE(&htim3, TIM_CHANNEL_4, compare);
-    __set_PRIMASK(interrupt_mask);
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(interrupt_mask);
 }
 
 bool BMI088_IO_GetSupplyVoltage(float *voltage_v)
@@ -387,17 +393,14 @@ bool BMI088_IO_GetSupplyVoltage(float *voltage_v)
 void HAL_GPIO_EXTI_Callback(uint16_t pin)
 {
     if (!streaming || (pin != GPIO_PIN_10 && pin != GPIO_PIN_12)) return;
-    const uint32_t interrupt_mask = __get_PRIMASK();
-    __disable_irq();
     const SampleKind kind = pin == GPIO_PIN_10 ? Accel : Gyro;
     if (pending[kind]) ++sample_overruns;
     pending[kind] = true;
     pending_timestamp[kind] = NowUs();
     KickTransfer();
-    __set_PRIMASK(interrupt_mask);
 }
 
-/* SPI DMA 收发完成中断回调：提取有效负载入队，立即链式发起另一路排队传输并唤醒 imu_task。 */
+/* SPI DMA 收发完成中断回调：提取有效负载入队，立即链式发起另一路排队传输，仅陀螺仪入队后唤醒 imu_task。 */
 void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *handle)
 {
     if (handle != &hspi2 || !streaming || active_kind == None) return;
@@ -411,6 +414,8 @@ void HAL_SPI_TxRxCpltCallback(SPI_HandleTypeDef *handle)
     BaseType_t wake = pdFALSE;
     if (xQueueSendFromISR(sample_queue, &sample, &wake) != pdPASS)
         ++sample_overruns;
+    else if (sample.kind == Gyro)
+        vTaskNotifyGiveFromISR(imu_handle, &wake);
     KickTransfer();
     portYIELD_FROM_ISR(wake);
 }
@@ -443,9 +448,10 @@ uint8_t BMI088_GetState(BMI088_State *state)
     return state->online;
 }
 
-/* BMI088 主任务（事件驱动 + 1 ms 看门狗超时）：负责初始化/重连、EKF 解算、零偏追踪与恒温控制。 */
+/* BMI088 主任务（陀螺仪通知 + 2 tick 超时巡检）：负责初始化/重连、EKF 解算、零偏追踪与恒温控制。 */
 void imu_task(void *)
 {
+    imu_handle = xTaskGetCurrentTaskHandle();
     sample_queue = xQueueCreate(32, sizeof(Sample));
     if (sample_queue == nullptr || HAL_TIM_Base_Start(&htim2) != HAL_OK ||
         HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4) != HAL_OK)
@@ -473,6 +479,7 @@ void imu_task(void *)
             /* 断流或首次启动：彻底清理状态后阻塞初始化芯片寄存器并重置 EKF，失败则每 1 s 重试。 */
             StopStreaming();
             xQueueReset(sample_queue);
+            ulTaskNotifyTake(pdTRUE, 0);
             task_state.initialized = 0;
             task_state.online = 0;
             task_state.gyro_timestamp_us = 0;
@@ -500,23 +507,25 @@ void imu_task(void *)
             StartStreaming();
         }
 
-        /* 数据驱动阻塞等待新采样；正常每 0.5 ms 唤醒一次，1 ms 超时仅作断线看门狗兜底。 */
+        // 正常由陀螺仪唤醒。超时仍排空本批样本并检查断流，避免单路掉线后队列溢出。
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(2));
+        const uint64_t calculating_begin = NowUs();
+        bool have_gyro = false;
         Sample sample;
-        uint64_t calculating_begin = 0;
-        if (xQueueReceive(sample_queue, &sample, pdMS_TO_TICKS(1)) == pdPASS)
+        for (auto remaining = uxQueueMessagesWaiting(sample_queue); remaining > 0; --remaining)
         {
-            calculating_begin = NowUs();
+            if (xQueueReceive(sample_queue, &sample, 0) != pdPASS) break;
             ProcessSample(sample, last_temperature);
+            if (sample.kind == Gyro) have_gyro = true;
         }
 
         const uint64_t now = NowUs();
         ProcessCalibrationCommand(now);
         /* 在任务侧补踢空闲状态的挂起传输，并检查单笔 DMA 是否超过 2 ms 或任一传感器断流超过 100 ms。 */
-        const uint32_t interrupt_mask = __get_PRIMASK();
-        __disable_irq();
+        const uint32_t interrupt_mask = MaskImuIrqs();
         const bool timed_out = TransferTimedOut(NowUs());
         KickTransfer();
-        __set_PRIMASK(interrupt_mask);
+        __set_BASEPRI(interrupt_mask);
         const uint64_t gyro_reference = task_state.gyro_timestamp_us ? task_state.gyro_timestamp_us : stream_started;
         const uint64_t accel_reference = task_state.accel_timestamp_us ? task_state.accel_timestamp_us : stream_started;
         if (timed_out || now - gyro_reference > 100000 || now - accel_reference > 100000)
@@ -538,17 +547,23 @@ void imu_task(void *)
         const bool voltage_ok = BMI088_IO_GetSupplyVoltage(&voltage);
         const bool thermal_ok = temperature_fresh && voltage_ok && g_bmi088_heater_enable != 0 &&
             fabsf(accel.Get_Now_Temperature() - BMI088_HEATER_TARGET_C) <= 0.5f;
-        const bool data_ok = streaming && task_state.gyro_timestamp_us != 0 && task_state.accel_timestamp_us != 0 &&
-            now - task_state.gyro_timestamp_us < 5000 && now - task_state.accel_timestamp_us < 5000 &&
-            transfer_errors == calibration_errors && sample_overruns == calibration_overruns;
-        calibration.Poll(now, thermal_ok, data_ok);
+        const bool fresh = streaming && task_state.gyro_timestamp_us != 0 && task_state.accel_timestamp_us != 0 &&
+            now - task_state.gyro_timestamp_us < 5000 && now - task_state.accel_timestamp_us < 5000;
+        const uint32_t errors = transfer_errors;
+        const uint32_t overruns = sample_overruns;
+        calibration.Poll(now, thermal_ok, fresh && errors == calibration_errors && overruns == calibration_overruns);
         ApplyCalibrationBias();
 #if BMI088_USE_ONLINE_ZUPT
         {
+            // Only new faults invalidate the ZUPT window. Manual calibration keeps its start counters.
+            static uint32_t last_errors = 0, last_overruns = 0;
+            const bool clean = errors == last_errors && overruns == last_overruns;
+            last_errors = errors;
+            last_overruns = overruns;
             const auto cur_bias_mat = BSP_BMI088.Get_Gyro_Bias();
             const float cur_bias[3] = {cur_bias_mat[0][0], cur_bias_mat[1][0], cur_bias_mat[2][0]};
             float next_bias[3] = {};
-            if (online_zupt.Poll(now, thermal_ok && data_ok && !calibration.Is_Busy(), cur_bias, next_bias))
+            if (online_zupt.Poll(now, thermal_ok && fresh && clean && !calibration.Is_Busy(), cur_bias, next_bias))
             {
                 BSP_BMI088.Set_Gyro_Bias(next_bias);
             }
@@ -562,6 +577,6 @@ void imu_task(void *)
             accel.Update_Heater(temperature_fresh);
             RequestTemperature(now);
         }
-        Publish(now, calculating_begin, thermal_ok);
+        if (have_gyro && streaming) Publish(now, calculating_begin, thermal_ok);
     }
 }

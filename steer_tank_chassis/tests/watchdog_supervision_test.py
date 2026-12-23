@@ -97,6 +97,7 @@ int xTaskCreate(TaskFunction_t fn, const char *name, unsigned stack, void *arg,
                 unsigned priority, TaskHandle_t *handle) {
     (void)stack; (void)arg; (void)priority; (void)handle;
     ++create_calls;
+    assert(strcmp(name, "BMI088_Task") != 0);
     if (strcmp(name, "Watchdog_Task") == 0) { assert(priority > osPriorityRealtime); watchdog = fn; }
     return create_calls == create_failure ? 0 : pdPASS;
 }
@@ -137,7 +138,7 @@ int main(void) {
     run(1, WATCHDOG_TASK_GANTRY, UINT32_MAX - 60, 30);
     assert(last_feed >= 240 && last_feed < 300);
     run(4, 0, 0, 10); assert(feeds == 1);
-    for (int i = 1; i <= 7; ++i) {
+    for (int i = 1; i <= 6; ++i) {
         if (i == 3) continue; // UI is not a monitored control task.
         create_failure = i; create_calls = 0;
         assert(setjmp(done) == 0 ? (MX_FREERTOS_Init(), 0) : 1);

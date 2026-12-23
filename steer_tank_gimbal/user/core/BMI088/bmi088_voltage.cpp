@@ -1,5 +1,6 @@
 #include "bmi088_config.h"
 #include "adc.h"
+#include "FreeRTOS.h"
 
 namespace {
 // Half/full callbacks read only the completed half while DMA writes the other.
@@ -32,13 +33,12 @@ void CompleteHalf(unsigned offset)
 
 bool BMI088_Voltage_Start()
 {
-    const uint32_t mask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t mask = portSET_INTERRUPT_MASK_FROM_ISR();
     running = false;
     have_sample = false;
     sample_valid = false;
     last_attempt_ms = HAL_GetTick();
-    __set_PRIMASK(mask);
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(mask);
     BMI088_IO_SetHeaterDuty(0);
     const bool stop_previous = attempted;
     attempted = true;
@@ -62,20 +62,18 @@ bool BMI088_Voltage_Start()
 
 bool BMI088_Voltage_Read(float *voltage_v, uint16_t *adc_raw)
 {
-    const uint32_t mask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t mask = portSET_INTERRUPT_MASK_FROM_ISR();
     if (voltage_v) *voltage_v = latest_voltage;
     if (adc_raw) *adc_raw = latest_raw;
     const bool valid = running && have_sample && sample_valid &&
         static_cast<uint32_t>(HAL_GetTick() - last_update_ms) <= 250U;
-    __set_PRIMASK(mask);
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(mask);
     return valid;
 }
 
 void BMI088_Voltage_Poll()
 {
-    const uint32_t mask = __get_PRIMASK();
-    __disable_irq();
+    const uint32_t mask = portSET_INTERRUPT_MASK_FROM_ISR();
     const uint32_t now = HAL_GetTick();
     const uint32_t reference = have_sample ? last_update_ms : last_attempt_ms;
     const bool stale = running && static_cast<uint32_t>(now - reference) > 250U;
@@ -85,7 +83,7 @@ void BMI088_Voltage_Poll()
         sample_valid = false;
     }
     const bool retry = !running && static_cast<uint32_t>(now - last_attempt_ms) >= 1000U;
-    __set_PRIMASK(mask);
+    portCLEAR_INTERRUPT_MASK_FROM_ISR(mask);
     if (stale) BMI088_IO_SetHeaterDuty(0);
     if (retry) BMI088_Voltage_Start();
 }

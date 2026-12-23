@@ -1,13 +1,16 @@
-"""Verify switch selection and servo-feedback-gated chassis spin."""
+"""Verify switch selection and Yaw-feedback-gated chassis spin."""
 from pathlib import Path
 import subprocess
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+task = (ROOT / "RtosTask/can_send_task.cpp").read_text(encoding="utf-8-sig")
+spin_update = task.split("const ImageYawFeedback image_yaw = GetImageYawFeedback();")[1].split("chassis_gyro_active =")[0]
+assert "transfer_image_fsm.Get_State() == TRANSFER_IMAGE_TARGET_HOLD && image_yaw.ready," in spin_update
 header = (ROOT / "fsm/chassis_fsm.hpp").read_text(encoding="utf-8-sig")
 source = (ROOT / "fsm/chassis_fsm.cpp").read_text(encoding="utf-8-sig")
 assert "rotation_mode" not in header + source, "use one current mode for switch selection and yaw output"
-assert "CHASSIS_GYRO_SPIN" in header + source, "add the servo-feedback-gated gyro state"
+assert "CHASSIS_GYRO_SPIN" in header + source, "add the Yaw-feedback-gated gyro state"
 assert header.count("void StateUpdate(") == 1, "use one switch update function"
 assert header.count("float Get_wz_cmd(") == 1, "use one yaw output function"
 task = (ROOT / "RtosTask/can_send_task.cpp").read_text(encoding="utf-8-sig")
@@ -46,18 +49,30 @@ void check_transfer_spin() {
     f.StateUpdate(3,3,true,true,false,false);
     f.StateUpdate(3,3,true,true,false,true);
     f.StateUpdate(3,3,true,true,true,true);
-    assert(f.Get_Mode()==CHASSIS_MOUSE_ROTATE); // 未到位按键不缓存。
+    assert(f.Get_Mode()==CHASSIS_MOUSE_ROTATE); // 自旋条件未满足时按键不缓存。
     f.StateUpdate(3,3,true,true,true,false);
     f.StateUpdate(3,3,true,true,true,true);
     assert(f.Get_Mode()==CHASSIS_GYRO_SPIN);
     assert(f.Get_wz_cmd(0,0,32767,2.5f)==4.f);
     assert(f.Get_wz_cmd(0,0,32767,2.5f,true)==4.f); // RMB does not stop gyro spin.
     assert(f.Get_wz_limit(2.5f)==4.f);
+    float spin[] = {0, 0, 4};
+    f.Apply_Gyro_Offset(spin);
+    near(spin[0], 0.93168f);
+    near(spin[1], 0.24352f);
+    float moving[] = {1, -1, 3};
+    f.Apply_Gyro_Offset(moving);
+    near(moving[0] - moving[2] * 0.23292f, 1);
+    near(moving[1] - moving[2] * 0.06088f, -1);
     f.StateUpdate(3,3,true,true,true,true);
     assert(f.Get_Mode()==CHASSIS_GYRO_SPIN); // 长按不反复切换。
     f.StateUpdate(3,3,true,true,true,false);
     f.StateUpdate(3,3,true,true,true,true);
     assert(f.Get_Mode()==CHASSIS_MOUSE_ROTATE);
+    float normal[] = {1, -1, 2};
+    f.Apply_Gyro_Offset(normal);
+    near(normal[0], 1);
+    near(normal[1], -1);
     f.StateUpdate(3,3,true,true,true,false);
     f.StateUpdate(3,3,true,true,true,true);
     f.StateUpdate(3,3,true,true,false,true);
@@ -68,16 +83,17 @@ void check_transfer_spin() {
     assert(f.Get_Mode()==CHASSIS_MOUSE_ROTATE); // 重入同步Ctrl。
     Class_Transfer_Image_FSM servo;
     servo.Init();
-    servo.Update(true,true,false,true,0);
-    servo.Update(true,true,true,true,0);
-    servo.Update(true,true,false,true,90);
+    servo.Update(true,true,false,0);
+    servo.Update(true,true,true,1);
+    servo.Mark_Command_Sent(1);
+    servo.Update(true,true,false,1001);
     assert(servo.Get_State()==TRANSFER_IMAGE_TARGET_HOLD);
-    servo.Update(true,true,true,true,90,true);
+    servo.Update(true,true,true,1001,true);
     assert(servo.Get_Target_Angle()==90); // 自旋期间B被忽略。
-    servo.Update(true,true,true,true,90,false);
+    servo.Update(true,true,true,1001,false);
     assert(servo.Get_Target_Angle()==90); // 退出不补执行B。
-    servo.Update(true,true,false,true,90,false);
-    servo.Update(true,true,true,true,90,false);
+    servo.Update(true,true,false,1001,false);
+    servo.Update(true,true,true,1001,false);
     assert(servo.Get_Target_Angle()==0);
 }
 

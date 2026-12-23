@@ -8,8 +8,8 @@ class MotorRecoveryFSM
 {
 public:
     enum class Request : uint8_t { None, On, Off };
-    static constexpr uint32_t ENABLE_RETRY_MS = 100U;
-    static constexpr uint8_t UNKNOWN_DRIVE_STATUS = 0xFFU;
+    static constexpr uint32_t ENABLE_RETRY_MS = 100U; // 连续请求同一 On 或 Off 指令时的重发间隔（ms），切换请求时立即发送。
+    static constexpr uint8_t UNKNOWN_DRIVE_STATUS = 0xFFU; // 驱动状态未知的标记，避免当成已失能状态 0 触发 On。
 
     void Reset() { last_request_ = Request::None; }
     bool HasPendingOn() const { return last_request_ == Request::On; }

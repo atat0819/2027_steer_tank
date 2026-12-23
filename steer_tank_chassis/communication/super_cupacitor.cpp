@@ -100,9 +100,9 @@ HAL_StatusTypeDef SuperCapacitor::sendToSuperCap(float level_power,
     // Byte 7: 保留
     frame.data[7] = 0;
 
-    // 4. 通过 FDCAN1 发送
+    // 4. 通过 FDCAN3 发送
     auto &fdcan_bus = HAL::FDCAN::get_fdcan_bus_instance();
-    bool success = fdcan_bus.get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1).send(frame);
+    bool success = fdcan_bus.get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3).send(frame);
 
     return success ? HAL_OK : HAL_ERROR;
 }

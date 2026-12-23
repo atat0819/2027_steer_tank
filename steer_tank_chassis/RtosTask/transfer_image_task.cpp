@@ -6,12 +6,12 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "main.h"
-#include "../user/core/HAL/UART/uart_hal.hpp"
+#include "../user/core/BSP/Servo_PWM/PwmServo.hpp"
 #include "../user/core/Alg/PID/pid.hpp"
 #include <cmath>
 
-BSP::SERVO::FashionStarServo servo(
-    HAL::UART::get_uart_bus_instance().get_uart10(), 1); // UART10，230400，舵机ID 1。
+// 华馨京 RA8-P36，270°，TIM1_CH3 (PE13)，50 Hz。
+static BSP::SERVO::PwmServo servo(&htim1, TIM_CHANNEL_3, {500, 2500, 20000, 0.0f, 270.0f, false});
 Class_Transfer_Image_FSM transfer_image_fsm;
 
 // 参数顺序：Kp、Ki、Kd、输出上限、积分上限、积分分离阈值。
@@ -25,7 +25,6 @@ ALG::PID::PID image_yaw_speed_pid = {
 };
 Class_Image_Yaw_FSM image_yaw_fsm;
 
-float servo_angle_deg = 0.0f;
 // FDCAN3，反馈 CAN ID 0x1A，控制 CAN ID 0x0A；对象内逻辑槽位为1。
 BSP::Motor::DM::H3510<1> dm3510_motor(
     0, {0x1A}, {0x0A}, HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
@@ -49,7 +48,6 @@ extern "C" void transfer_image_task(void *argument)
     (void)argument;
 
     transfer_image_fsm.Init();
-    uint32_t servo_query_tick = HAL_GetTick();
     image_yaw_fsm.Init(HAL_GetTick());
     const bool yaw_calibrated = ImageYawConfig::CALIBRATED;
     Enum_Image_Yaw_State last_yaw_state = IMAGE_YAW_DISABLED;
@@ -65,33 +63,19 @@ extern "C" void transfer_image_task(void *argument)
                                     input.s2 >= Remote::UP && input.s2 <= Remote::MIDDLE;
         const bool double_down = input.s1 == Remote::DOWN && input.s2 == Remote::DOWN;
         const bool is_keymouse = input.s1 == Remote::MIDDLE && input.s2 == Remote::MIDDLE;
-        const bool servo_feedback_valid = servo.GetAngle(servo_angle_deg);
         transfer_image_fsm.Update(input.keyboard_online && valid_switches && !double_down,
                                   is_keymouse, (input.keyboard & Remote::KEY_B) != 0,
-                                  servo_feedback_valid, servo_angle_deg, chassis_gyro_active);
+                                  now, chassis_gyro_active);
 
-        const bool command_pending = transfer_image_fsm.Need_Send_Command(now);
-        if (command_pending)
+        if (transfer_image_fsm.Need_Send_Command())
         {
-            bool sent = false;
-            if (!transfer_image_fsm.Is_Enabled())
-            {
-                sent = servo.Release();
-            }
-            else
-            {
-                sent = servo.SetAngle(transfer_image_fsm.Get_Target_Angle(),
-                                      Class_Transfer_Image_FSM::MOVE_TIME_MS);
-            }
+            const bool sent = transfer_image_fsm.Is_Enabled()
+                ? servo.SetAngle(transfer_image_fsm.Get_Target_Angle())
+                : servo.Release();
             if (sent)
             {
-                transfer_image_fsm.Mark_Command_Sent(now);
+                transfer_image_fsm.Mark_Command_Sent(HAL_GetTick());
             }
-        }
-        else if (now - servo_query_tick >= 20U)
-        {
-            servo_query_tick = now;
-            servo.RequestAngle();
         }
 
         // DM3510 Yaw：状态机提供目标，任务自行计算角度环、速度环和最终力矩。

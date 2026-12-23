@@ -11,6 +11,7 @@ stub = r'''
 #pragma once
 #include <cstdint>
 extern uint32_t now_ms, valid_updates;
+inline uint32_t HAL_GetTick() { return now_ms; }
 struct UART_HandleTypeDef {};
 #define RESET 0
 #define UART_FLAG_ORE 0
@@ -67,7 +68,9 @@ int main() {
     assert(crc(reinterpret_cast<const uint8_t*>("123456789"),9)==0x31c3);
     const auto f=frame(12.5f), second=frame(-23.0f);
     BSP::IMU::HI12_float imu;
+    assert(imu.GetFrameCount()==0);
     imu.DataUpdate(f.data(),82); check(imu,12.5f);
+    assert(imu.GetFrameCount()==1 && imu.GetLastFrameMs()==now_ms);
     // Exact-length allocations expose accidental reads beyond a short fragment.
     for (unsigned split=1;split<82;++split) {
         BSP::IMU::HI12_float fragmented;
@@ -92,6 +95,7 @@ int main() {
     unsigned before=valid_updates;
     now_ms+=101;
     imu.DataUpdate(bad.data(),82);
+    assert(imu.GetFrameCount()==1 && imu.GetLastFrameMs()==now_ms-101);
     assert(valid_updates==before && !imu.isConnected()); check(imu,12.5f);
     const uint8_t bad_length[]={0x5a,0xa5,0xff,0xff,0,0,0x5a};
     imu.DataUpdate(bad_length,sizeof(bad_length));

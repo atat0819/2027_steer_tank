@@ -37,7 +37,7 @@ public:
         KEY_V     = (1U << 14),
     };
 
-    static constexpr uint32_t KEY_DEBOUNCE_MS = 20U;
+    static constexpr uint32_t KEY_DEBOUNCE_MS = 20U; // 首次键盘采样及后续单键变化需要保持稳定的时间（ms）。
 
     void Init();
     void Update(uint16_t raw_key_mask,

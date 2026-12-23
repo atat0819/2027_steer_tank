@@ -9,63 +9,56 @@
 namespace ALG::PowerControl
 {
     // All currents are amperes and speeds are motor-rotor rad/s.
-    // Reserve yaw and synchronization together, then add translation.
+    // Scale the base request uniformly, reserving only yaw feedback current.
     class ChassisPowerAllocator
     {
     public:
-        float alpha = 1.0f;
-        // beta and gamma expose the same shared scale for existing observers.
-        float beta = 1.0f;
-        float gamma = 1.0f;
+        float scale = 1.0f;
+        float correction_scale = 1.0f;
         float current[4] = {};
         float predicted_power = 0.0f;
         bool feasible = true;
 
-        void Allocate(const float translation[4], const float rotation[4],
-                      const float synchronization[4], const float speed[4],
-                      const float coefficients[6], float power_limit, float current_limit)
+        void Allocate(const float demand[4], const float speed[4],
+                      const float coefficients[6], float power_limit, float current_limit,
+                      const float correction[4] = nullptr)
         {
             const float zero[4] = {};
-            float correction[4], demand[4];
-            for (unsigned i = 0; i < 4; ++i)
-            {
-                correction[i] = rotation[i] + synchronization[i];
-                demand[i] = translation[i] + correction[i];
-            }
-
-            float scale = 0.0f;
             feasible = MaximumScale(zero, demand, speed, coefficients,
                                     power_limit, current_limit, scale);
-            if (feasible && scale == 1.0f)
+            for (unsigned i = 0; i < 4; ++i) current[i] = scale * demand[i];
+
+            correction_scale = scale;
+            if (correction && scale < 1.0f)
             {
-                alpha = beta = gamma = 1.0f;
-                for (unsigned i = 0; i < 4; ++i) current[i] = demand[i];
-            }
-            else
-            {
-                alpha = 0.0f;
-                // Conservative sequential allocation with no translation assumed
-                // when reserving yaw and synchronization authority together.
-                if (MaximumScale(zero, correction, speed, coefficients,
-                                 power_limit, current_limit, beta))
+                float base[4];
+                for (unsigned i = 0; i < 4; ++i) base[i] = demand[i] - correction[i];
+
+                // Try full correction first, including regenerative base currents.
+                float base_scale;
+                if (MaximumScale(correction, base, speed, coefficients, power_limit, current_limit, base_scale))
                 {
                     feasible = true;
-                    for (unsigned i = 0; i < 4; ++i) current[i] = beta * correction[i];
-                    // On a rounded boundary, a subsequent interval can be
-                    // empty by float precision. Keep the already feasible base.
-                    MaximumScale(current, translation, speed, coefficients,
-                                 power_limit, current_limit, alpha);
-                    for (unsigned i = 0; i < 4; ++i) current[i] += alpha * translation[i];
+                    scale = base_scale;
+                    correction_scale = 1.0f;
+                    for (unsigned i = 0; i < 4; ++i) current[i] = correction[i] + scale * base[i];
                 }
                 else
                 {
-                    // Regenerative combinations can be feasible even when yaw
-                    // and synchronization cannot cover speed-dependent losses alone.
-                    alpha = beta = gamma = feasible ? scale : 0.0f;
-                    for (unsigned i = 0; i < 4; ++i) current[i] = alpha * demand[i];
+                    // Move from the feasible uniform output toward correction alone.
+                    // Retain the uniform fallback if this direction is infeasible.
+                    float direction[4], step;
+                    for (unsigned i = 0; i < 4; ++i) direction[i] = correction[i] - current[i];
+                    if (MaximumScale(current, direction, speed, coefficients, power_limit, current_limit, step))
+                    {
+                        feasible = true;
+                        scale *= 1.0f - step;
+                        correction_scale = scale + step;
+                        for (unsigned i = 0; i < 4; ++i) current[i] += step * direction[i];
+                    }
                 }
             }
-            gamma = beta;
+
             predicted_power = 0.0f;
             for (unsigned i = 0; i < 4; ++i)
             {

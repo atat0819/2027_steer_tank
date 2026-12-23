@@ -32,7 +32,6 @@
 #include "remote_task.hpp"
 #include "can_send_task.hpp"
 #include "ui_task.hpp"
-#include "imu_task.hpp"
 #include "../../communication/vision_usb.h"
 
 
@@ -83,7 +82,6 @@ TaskHandle_t xCanSendHandle;
 TaskHandle_t xUIHandle;
 TaskHandle_t xGantryHandle;
 TaskHandle_t xTransferImageHandle;
-TaskHandle_t xImuHandle;
 
 
 static void watchdog_task(void *argument);
@@ -129,15 +127,14 @@ void MX_FREERTOS_Init(void) {
 
   /* USER CODE BEGIN RTOS_THREADS */
   /* add threads, ... */
-  	start_can_send = xTaskCreate(can_send_task, "CAN_Send_Task", 1024, NULL, osPriorityAboveNormal, &xCanSendHandle);
+  start_can_send = xTaskCreate(can_send_task, "CAN_Send_Task", 1024, NULL, osPriorityAboveNormal+2, &xCanSendHandle);
   start_remote_control = xTaskCreate(remote_task, "Remote_Control_Task", 256, NULL, osPriorityAboveNormal, &xRemoteHandle);
   xTaskCreate(ui_task, "UI_Task", 384, NULL, osPriorityNormal, &xUIHandle);
   const BaseType_t start_gantry = xTaskCreate(gantry_task, "Gantry_Task", 512, NULL, osPriorityRealtime, &xGantryHandle);
   const BaseType_t start_transfer_image = xTaskCreate(transfer_image_task, "Transfer_Image_Task", 256, NULL, osPriorityNormal, &xTransferImageHandle);
-  const BaseType_t start_imu = xTaskCreate(imu_task, "BMI088_Task", 2048, NULL, osPriorityAboveNormal+1, &xImuHandle);
   const BaseType_t start_watchdog = xTaskCreate(watchdog_task, "Watchdog_Task", 128, NULL, osPriorityRealtime+1, NULL);
   if (start_can_send != pdPASS || start_remote_control != pdPASS ||
-      start_gantry != pdPASS || start_transfer_image != pdPASS || start_watchdog != pdPASS || start_imu != pdPASS)
+      start_gantry != pdPASS || start_transfer_image != pdPASS || start_watchdog != pdPASS)
   {
     Error_Handler();
   }

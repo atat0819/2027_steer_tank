@@ -10,11 +10,8 @@ assert (root / "RtosTask/transfer_image_task.cpp").is_file(), "Missing chassis t
 task = (root / "RtosTask/transfer_image_task.cpp").read_text(encoding="utf-8")
 remote_task = (root / "RtosTask/remote_task.cpp").read_text(encoding="utf-8")
 assert "transfer_image_fsm.Update(" in task, "Image task must run the servo control logic"
-for call in ("transfer_image_fsm.Init(", "transfer_image_fsm.Update(",
-             "servo.SetAngle(", "servo.Release(", "servo.RequestAngle("):
-    assert call not in remote_task, f"Remote task must not also execute {call}"
-for call in ("servo.GetAngle(", "servo.SetAngle(", "servo.Release(", "servo.RequestAngle("):
-    assert call in task, f"Image task must execute the driver call: {call}"
+assert "servo." not in remote_task
+assert "servo.GetAngle(" not in task and "servo.RequestAngle(" not in task
 begin = task.index("        // 图传舵机：")
 end = task.index("        // DM3510 Yaw", begin)
 scheduling = task[begin:end].replace("chassis_gyro_active", "false")
@@ -23,12 +20,10 @@ servo_stub = r'''
 struct Servo {
     struct Frame { bool released; float angle; };
     std::vector<Frame> frames;
-    bool valid=true, accept=true;
-    float angle=0;
-    unsigned queries=0, attempts=0;
-    bool GetAngle(float &out) { out=angle; return valid; }
-    bool SetAngle(float target,uint16_t ms) {
-        assert(ms==1000); ++attempts;
+    bool accept=true;
+    unsigned attempts=0;
+    bool SetAngle(float target) {
+        ++attempts;
         if (!accept) return false;
         frames.push_back({false,target}); return true;
     }
@@ -37,7 +32,6 @@ struct Servo {
         if (!accept) return false;
         frames.push_back({true,0}); return true;
     }
-    bool RequestAngle() { ++queries; return true; }
 };
 '''
 
@@ -58,56 +52,27 @@ struct Remote {
 ''' + servo_stub + r'''
 void check_fsm() {
     Class_Transfer_Image_FSM f;
-    auto update = [&](bool enabled,bool keymouse,bool ctrl,bool valid,float angle) {
-        f.Update(enabled,keymouse,ctrl,valid,angle);
-    };
-    f.Init(); assert(f.Get_State()==TRANSFER_IMAGE_DISABLED);
-    assert(f.Need_Send_Command(0));
-    assert(!f.is_upto_target_position() && !f.is_upto_home_position());
-    update(true,false,false,false,20);
-    assert(!f.Is_Enabled());
-    update(true,false,false,true,20);
-    assert(f.Get_State()==TRANSFER_IMAGE_RETURNING_HOME && f.Get_Target_Angle()==0);
-    update(true,false,false,true,0);
+    f.Init();
+    f.Update(true,true,false,0);
+    f.Mark_Command_Sent(0);
+    f.Update(true,true,false,1000);
     assert(f.Get_State()==TRANSFER_IMAGE_HOME_HOLD);
-    assert(f.is_upto_home_position() && !f.is_upto_target_position());
-    f.Mark_Command_Sent(10);
-    assert(!f.Need_Send_Command(20));
-    update(true,true,true,true,0); // Entering keymouse with Ctrl held must not toggle.
-    assert(f.Get_Target_Angle()==0);
-    update(true,true,false,true,0);
-    update(true,true,true,true,0);
-    assert(f.Get_State()==TRANSFER_IMAGE_MOVING_TO_TARGET && f.Get_Target_Angle()==90);
-    assert(f.Need_Send_Command(20));
-    f.Mark_Command_Sent(20);
-    for (unsigned i=0;i<20;++i) update(true,true,true,true,45);
-    assert(f.Get_Target_Angle()==90);
-    update(true,true,true,true,88.1f);
-    assert(f.Get_State()==TRANSFER_IMAGE_TARGET_HOLD && f.Get_Target_Angle()==90);
-    assert(f.is_upto_target_position() && !f.is_upto_home_position());
-    assert(!f.Need_Send_Command(30));
-    update(true,true,false,true,45);
-    update(true,true,true,true,45);
-    assert(f.Get_State()==TRANSFER_IMAGE_RETURNING_HOME && f.Get_Target_Angle()==0);
-    update(true,true,false,true,45);
-    update(true,true,true,true,45);
-    assert(f.Get_Target_Angle()==90); // A new press can change target while moving.
-    update(true,false,true,true,45);
-    assert(f.Get_Target_Angle()==0);
-    update(true,true,true,true,45);
-    assert(f.Get_Target_Angle()==0);
-    update(false,true,true,true,45);
-    assert(f.Get_State()==TRANSFER_IMAGE_DISABLED && f.Get_Target_Angle()==0);
-    update(true,true,true,true,45);
-    assert(f.Get_State()==TRANSFER_IMAGE_RETURNING_HOME && f.Get_Target_Angle()==0);
-    update(true,true,false,true,45);
-    update(true,true,true,true,45);
-    assert(f.Get_Target_Angle()==90);
-    update(true,true,true,false,90);
-    assert(!f.Is_Enabled());
-    assert(!f.is_upto_target_position() && !f.is_upto_home_position());
-    update(true,true,true,true,45);
-    assert(f.Is_Enabled() && f.Get_Target_Angle()==0);
+    f.Update(true,true,true,1100);
+    f.Update(true,true,false,3000);
+    assert(f.Need_Send_Command() && f.Get_State()==TRANSFER_IMAGE_MOVING_TO_TARGET);
+    f.Mark_Command_Sent(3000);
+    f.Update(true,true,true,3100);
+    f.Mark_Command_Sent(3100);
+    f.Update(true,true,false,4000);
+    assert(f.Get_State()==TRANSFER_IMAGE_RETURNING_HOME);
+    f.Update(true,true,false,4100);
+    assert(f.Get_State()==TRANSFER_IMAGE_HOME_HOLD);
+    f.Update(true,true,true,UINT32_MAX-100);
+    f.Mark_Command_Sent(UINT32_MAX-100);
+    f.Update(true,true,false,898);
+    assert(f.Get_State()==TRANSFER_IMAGE_MOVING_TO_TARGET);
+    f.Update(true,true,false,899);
+    assert(f.Get_State()==TRANSFER_IMAGE_TARGET_HOLD);
 }
 struct Scenario {
     Servo servo;
@@ -115,8 +80,6 @@ struct Scenario {
     bool remote_online=false, watchdog_locked=false;
     uint8_t s1=Remote::DOWN, s2=Remote::DOWN;
     uint16_t keyboard=0;
-    uint32_t servo_query_tick=0;
-    float servo_angle_deg=0;
     Scenario() { transfer_image_fsm.Init(); }
     void cycle(uint32_t now_tick) {
         tick=now_tick;
@@ -129,44 +92,39 @@ int main() {
     Scenario s;
     s.cycle(0);
     assert(s.servo.frames.size()==1 && s.servo.frames.back().released);
-    s.cycle(20); assert(s.servo.queries==1);
-    s.cycle(99); assert(s.servo.frames.size()==1);
-    s.cycle(100); assert(s.servo.frames.size()==2 && s.servo.frames.back().released);
+    s.cycle(100); assert(s.servo.frames.size()==1);
     s.remote_online=true; s.s1=s.s2=Remote::MIDDLE; s.keyboard=Remote::KEY_B;
     s.cycle(110);
-    assert(s.servo.frames.size()==3 && !s.servo.frames.back().released && s.servo.frames.back().angle==0);
-    s.cycle(120); assert(s.servo.frames.size()==3);
+    assert(s.servo.frames.size()==2 && !s.servo.frames.back().released && s.servo.frames.back().angle==0);
+    s.cycle(120); assert(s.servo.frames.size()==2);
     s.keyboard=0; s.cycle(130);
     s.keyboard=Remote::KEY_B; s.cycle(140);
-    assert(s.servo.frames.size()==4 && s.servo.frames.back().angle==90);
-    s.servo.angle=90; s.cycle(150); s.cycle(160);
-    assert(s.transfer_image_fsm.Get_State()==TRANSFER_IMAGE_TARGET_HOLD && s.servo.frames.size()==4);
-    s.s1=Remote::UP; s.cycle(170);
-    assert(s.servo.frames.back().angle==0 && s.servo.frames.size()==5);
-    s.s1=Remote::MIDDLE; s.cycle(180);
-    assert(s.servo.frames.size()==5);
-    s.keyboard=0; s.cycle(190);
-    s.keyboard=Remote::KEY_B; s.cycle(200);
+    assert(s.servo.frames.size()==3 && s.servo.frames.back().angle==90);
+    s.cycle(1139);
+    assert(s.transfer_image_fsm.Get_State()==TRANSFER_IMAGE_MOVING_TO_TARGET);
+    s.cycle(1140);
+    assert(s.transfer_image_fsm.Get_State()==TRANSFER_IMAGE_TARGET_HOLD && s.servo.frames.size()==3);
+    s.s1=Remote::UP; s.cycle(1170);
+    assert(s.servo.frames.back().angle==0 && s.servo.frames.size()==4);
+    s.s1=Remote::MIDDLE; s.cycle(1180);
+    assert(s.servo.frames.size()==4);
+    s.keyboard=0; s.cycle(1190);
+    s.keyboard=Remote::KEY_B; s.cycle(1200);
     assert(s.servo.frames.back().angle==90);
-    s.watchdog_locked=true; s.cycle(210);
+    s.watchdog_locked=true; s.cycle(1210);
     assert(s.servo.frames.back().released);
-    s.watchdog_locked=false; s.cycle(220);
+    s.watchdog_locked=false; s.cycle(1220);
     assert(!s.servo.frames.back().released && s.servo.frames.back().angle==0);
-    s.s1=0; s.cycle(230); assert(s.servo.frames.back().released);
-    s.s1=Remote::MIDDLE; s.servo.valid=false; s.cycle(240);
-    assert(!s.transfer_image_fsm.Is_Enabled());
-    s.servo.valid=true; s.cycle(250);
-    assert(!s.servo.frames.back().released && s.servo.frames.back().angle==0);
+    s.s1=0; s.cycle(1230); assert(s.servo.frames.back().released);
 
-    tick=0;
     Scenario busy;
     busy.remote_online=true; busy.s1=busy.s2=Remote::MIDDLE;
     busy.servo.accept=false;
     busy.cycle(0); busy.cycle(20);
-    assert(busy.servo.frames.empty() && busy.servo.queries==0 && busy.servo.attempts==2);
+    assert(busy.servo.frames.empty() && busy.servo.attempts==2);
     busy.servo.accept=true; busy.cycle(22);
     assert(busy.servo.frames.size()==1 && busy.servo.frames.back().angle==0);
-    busy.cycle(24); assert(busy.servo.queries==1);
+    busy.cycle(24); assert(busy.servo.frames.size()==1);
     busy.keyboard=Remote::KEY_B; busy.servo.accept=false; busy.cycle(30);
     assert(busy.transfer_image_fsm.Get_Target_Angle()==90);
     busy.s1=busy.s2=Remote::DOWN; busy.cycle(40);
@@ -191,4 +149,4 @@ with tempfile.TemporaryDirectory(prefix="transfer_image_fsm_") as directory:
         (root / "user/core/Alg/FSM/alg_fsm.cpp").as_posix(), "-o", exe.as_posix()
     ], check=True)
     subprocess.run([str(exe)], check=True)
-print("Transfer-image Ctrl states, release priority, retry and task scheduling passed")
+print("PWM timing, B states, release priority, retry and task scheduling passed")

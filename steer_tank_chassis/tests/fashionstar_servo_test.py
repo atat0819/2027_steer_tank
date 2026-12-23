@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 
 root = Path(__file__).resolve().parents[1]
-header = root / "user/core/BSP/Servo/FashionStarServo.hpp"
+header = root / "user/core/BSP/Servo_uart/FashionStarServo_uart.hpp"
 source = header.with_suffix(".cpp")
 assert header.is_file(), "Missing FashionStar single-turn servo driver"
 assert source.is_file(), "Missing FashionStar servo implementation file"
@@ -55,7 +55,7 @@ checks = r'''
 #include <cstring>
 #include <limits>
 #include "user/core/HAL/UART/uart_hal.hpp"
-#include "user/core/BSP/Servo/FashionStarServo.hpp"
+#include "user/core/BSP/Servo_uart/FashionStarServo_uart.hpp"
 using BSP::SERVO::FashionStarServo;
 auto &uart = HAL::UART::bus.uart;
 static const uint8_t positive[] = {0x05,0x1c,0x0a,0x03,0x00,0x86,0x03,0xb7};
@@ -211,7 +211,7 @@ int main() {
 
 with tempfile.TemporaryDirectory(prefix="fashionstar_servo_") as directory:
     work = Path(directory)
-    servo_dir = work / "user/core/BSP/Servo"
+    servo_dir = work / "user/core/BSP/Servo_uart"
     servo_dir.mkdir(parents=True)
     shutil.copy2(header, servo_dir / header.name)
     shutil.copy2(source, servo_dir / source.name)
@@ -220,7 +220,7 @@ with tempfile.TemporaryDirectory(prefix="fashionstar_servo_") as directory:
     (uart_dir / "uart_hal.hpp").write_text(stub, encoding="utf-8")
     (work / "test.cpp").write_text(checks, encoding="utf-8")
     subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
-                    "-I", ".", "test.cpp", "user/core/BSP/Servo/FashionStarServo.cpp",
+                    "-I", ".", "test.cpp", "user/core/BSP/Servo_uart/FashionStarServo_uart.cpp",
                     "-o", "test.exe"], cwd=work, check=True)
     subprocess.run([str(work / "test.exe")], check=True)
 print("FashionStar single-turn protocol, RX parsing and DMA ownership passed")

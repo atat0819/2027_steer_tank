@@ -4,6 +4,17 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 
 class SwerveIntegrationTest(unittest.TestCase):
+    def test_supercap_can3(self):
+        task = (ROOT / 'RtosTask/can_send_task.cpp').read_text(encoding='utf-8')
+        driver = (ROOT / 'communication/super_cupacitor.cpp').read_text(encoding='utf-8')
+        before, callback = task.split('get_fdcan3().register_rx_callback(')
+        self.assertNotIn('supercap.parse(frame)', before)
+        callback = callback.split('});', 1)[0]
+        self.assertIn('frame.id == 0x777', callback)
+        self.assertIn('supercap.parse(frame)', callback)
+        self.assertIn('dm3510_motor.Parse(frame)', callback)
+        self.assertIn('HAL_Fdcan3).send(frame)', driver)
+
     def test_can_and_safety(self):
         s = (ROOT / 'RtosTask/can_send_task.cpp').read_text(encoding='utf-8')
         self.assertIn('GM6020<4> steer_motor(0x204, chassis_motor_idxs, 0x1FF)', s)
@@ -16,15 +27,23 @@ class SwerveIntegrationTest(unittest.TestCase):
         self.assertIn('steer_motor.isConnected', s)
         self.assertIn('steer_motor.setCAN((int16_t)0', s)
         self.assertIn('steer_motor.sendCAN()', s)
-        self.assertIn('chassis_force.Update(force_target, force_feedback, steer_angle', s)
-        self.assertIn('chassis_force.GetCurrentComponents(steer_angle, translation, rotation, coordination)', s)
-        self.assertIn('coordination[i] *= drive_direction[i];', s)
-        self.assertIn('translation, rotation, coordination, V, poly_coeffs,', s)
+        self.assertIn('chassis_force.Update(steer_angle, steer_target', s)
+        self.assertNotIn('chassis_force.GetCurrentComponents', s)
+        self.assertIn('wheel_amps[i] *= drive_direction[i];', s)
+        self.assertIn('force_target, chassis_velocity_feedback[2], max_wz_rad_s', s)
+        self.assertLess(s.index('force_target[2] += yaw_delta'), s.index('chassis_force.InverseKinematics('))
+        self.assertIn('!CHASSIS_POWER_LIMIT_ENABLED, yaw_delta)', s)
+        self.assertIn('yaw_correction[i] = drive_direction[i] * chassis_force.yaw_correction_amps[i]', s)
+        self.assertIn('yaw_delta != 0.0f ? yaw_correction : nullptr', s)
+        self.assertIn('wheel_amps, V, poly_coeffs,', s)
+        self.assertIn('chassis_force.output_scale = chassis_power_allocator.scale;', s)
         loop_body = s[s.index('for (;;)'):]
         self.assertEqual(loop_body.count('ChassisMotorSendCANChecked();'), 1)
         swerve_hdr = (ROOT / 'user/core/Alg/ChassisCalculation/SwerveForceControl.hpp').read_text(encoding='utf-8')
         self.assertIn('ShapeError', swerve_hdr)
         self.assertIn('wheel_kp', swerve_hdr)
+        self.assertNotIn('feedforward', swerve_hdr)
+        self.assertNotIn('force_feedback', s)
         self.assertIn('GetCurrentComponents', swerve_hdr)
         self.assertIn('steer_lock_wheel_speed', swerve_hdr)
         self.assertNotIn('integral_limit', swerve_hdr)
@@ -34,7 +53,7 @@ class SwerveIntegrationTest(unittest.TestCase):
         self.assertNotIn('remoteController.DeadzoneCompensation(remoteController.get_', remote_src)
         self.assertIn('drive_motor_id[4] = {1, 2, 3, 4}', config)
         self.assertIn('steer_direction[4] = {-1, -1, -1, -1}', config)
-        self.assertIn('drive_direction[4] = {-1, 1, -1, 1}', config)
+        self.assertIn('drive_direction[4] = {1, -1, -1, 1}', config)
         self.assertIn('steer_motor_id[4] = {1, 2, 3, 4}', config)
         self.assertIn('const uint8_t chassis_motor_idxs[4] = {1, 2, 3, 4};', s)
         self.assertIn('steer_motor.setCAN(static_cast<int16_t>(steer_direction[i] * voltage_raw), steer_motor_id[i])', s)
@@ -44,9 +63,12 @@ class SwerveIntegrationTest(unittest.TestCase):
         self.assertIn('uint8_t motor_id = drive_motor_id[i];', s)
         self.assertIn('DEG_TO_RAD', config)
         self.assertIn('steer_zero_rad[4] =', config)
-        self.assertIn('((can_tx_div++ & 1U) == 0U)', s)
-        self.assertEqual(s.count('{2083.3333f, 0.0f, 0.0f, 25000.0f,'), 4)
-        self.assertIn('-25000.0f, 25000.0f', s)
+        self.assertIn('((can_tx_div++ & 1U) == 0U) || (!force_control_active && was_force_control_active)', loop_body)
+        self.assertIn('if (send_can_now)', loop_body)
+        self.assertEqual(loop_body.count('\n        supercap.sendToSuperCap('), 1)
+        self.assertIn('osDelay(1);', loop_body)
+        self.assertEqual(s.count('{STEER_SPEED_KP_MAX, 0.0f, 0.0f, 24.0f,'), 4)
+        self.assertIn('voltage_v * 25000.0f / 24.0f', s)
         self.assertNotIn('STEER_RAW_PER_AMP', s)
 
 if __name__ == '__main__':

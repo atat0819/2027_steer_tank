@@ -2947,14 +2947,24 @@
           <GroupName>Bsp</GroupName>
           <Files>
             <File>
-              <FileName>FashionStarServo.cpp</FileName>
+              <FileName>FashionStarServo_uart.cpp</FileName>
               <FileType>8</FileType>
-              <FilePath>..\user\core\BSP\Servo\FashionStarServo.cpp</FilePath>
+              <FilePath>..\user\core\BSP\Servo_uart\FashionStarServo_uart.cpp</FilePath>
             </File>
             <File>
-              <FileName>FashionStarServo.hpp</FileName>
+              <FileName>FashionStarServo_uart.hpp</FileName>
               <FileType>5</FileType>
-              <FilePath>..\user\core\BSP\Servo\FashionStarServo.hpp</FilePath>
+              <FilePath>..\user\core\BSP\Servo_uart\FashionStarServo_uart.hpp</FilePath>
+            </File>
+            <File>
+              <FileName>PwmServo.cpp</FileName>
+              <FileType>8</FileType>
+              <FilePath>..\user\core\BSP\Servo_PWM\PwmServo.cpp</FilePath>
+            </File>
+            <File>
+              <FileName>PwmServo.hpp</FileName>
+              <FileType>5</FileType>
+              <FilePath>..\user\core\BSP\Servo_PWM\PwmServo.hpp</FilePath>
             </File>
             <File>
               <FileName>HI14.cpp</FileName>

@@ -1,5 +1,4 @@
 #include "remote_task.hpp"
-#include "transfer_image_task.hpp"
 #include "watchdog_heartbeat.h"
 #include "FreeRTOS.h"
 #include "task.h"
@@ -19,7 +18,6 @@
 // ================= 全局变量定义 =================
 // 1. IMU 相关
 BSP::IMU::HI12_float imu;    // 创建 IMU 对象
-static uint8_t servo_rx_buffer[64]; // UART10 舵机 DMA 接收缓冲区
 QueueHandle_t IMUDataQueue;  // 用于传递 IMU 数据的队列
 IMUData_t imuData;           // IMU 数据结构体
 
@@ -45,7 +43,6 @@ extern DMA_HandleTypeDef hdma_uart7_rx;   // HI12
 // 对标 CAN 的 Frame 静态分配模式
 static HAL::UART::Data uart5_rx_data;   // 遥控器 DMA+空闲接收
 static HAL::UART::Data uart7_rx_data;   // HI12 DMA+空闲接收
-static HAL::UART::Data uart10_rx_data{servo_rx_buffer, sizeof(servo_rx_buffer)};
 
 // ================= 中断回调函数（只做路由，不写业务逻辑） =================
 
@@ -57,22 +54,6 @@ static HAL::UART::Data uart10_rx_data{servo_rx_buffer, sizeof(servo_rx_buffer)};
  */
 extern "C" void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t Size)
 {
-    if (huart == &huart10)
-    {
-        if (HAL_UARTEx_GetRxEventType(huart) == HAL_UART_RXEVENT_HT)
-        {
-            return;
-        }
-        auto &uart10 = HAL::UART::get_uart_bus_instance().get_uart10();
-        HAL::UART::Data rx_data{servo_rx_buffer, Size};
-        uart10.trigger_rx_callbacks(rx_data);
-        // 先复制本帧，再重启 DMA，避免接收覆盖正在解析的数据。
-        if (uart10.receive_dma_idle(uart10_rx_data))
-        {
-            __HAL_DMA_DISABLE_IT(huart->hdmarx, DMA_IT_HT);
-        }
-        return;
-    }
     // 与云台一致：忽略半传输，先处理数据，再用原缓冲区重启普通 DMA+Idle。
     if (huart == &huart3)
     {
@@ -139,24 +120,6 @@ extern "C" void HAL_UARTEx_RxEventCallback(UART_HandleTypeDef *huart, uint16_t S
  */
 extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 {
-    if (huart == &huart10)
-    {
-        servo.ResetReceiveBuffer();
-        __HAL_UART_CLEAR_OREFLAG(huart);
-        __HAL_UART_CLEAR_NEFLAG(huart);
-        __HAL_UART_CLEAR_FEFLAG(huart);
-        __HAL_UART_CLEAR_PEFLAG(huart);
-        if (HAL_UART_AbortReceive(huart) != HAL_OK)
-        {
-            return;
-        }
-        auto &uart10 = HAL::UART::get_uart_bus_instance().get_uart10();
-        if (uart10.receive_dma_idle(uart10_rx_data))
-        {
-            __HAL_DMA_DISABLE_IT(huart->hdmarx, DMA_IT_HT);
-        }
-        return;
-    }
     if (huart == &huart3)
     {
         __HAL_UART_CLEAR_OREFLAG(huart);
@@ -313,17 +276,7 @@ extern "C" void remote_task(void *argument)
         __HAL_DMA_DISABLE_IT(&hdma_uart7_rx, DMA_IT_HT);
     }
 
-    // ---- 7. USART10 舵机：解析绝对角度反馈，定位和查询由图传任务发送 ----
-    auto &uart10 = HAL::UART::get_uart_bus_instance().get_uart10();
-    uart10.register_rx_callback([](const HAL::UART::Data &data) {
-        servo.DataUpdate(data.buffer, data.size);
-    });
-    if (uart10.receive_dma_idle(uart10_rx_data))
-    {
-        __HAL_DMA_DISABLE_IT(uart10.get_handle()->hdmarx, DMA_IT_HT);
-    }
-
-    // ---- 8. 主循环 ----
+    // ---- 7. 主循环 ----
     for (;;)
     {
         // 保留裁判系统数据超时判定；其 UART 收发和掉线重连当前已停用。

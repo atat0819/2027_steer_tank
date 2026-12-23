@@ -4,13 +4,13 @@
  *
  * 状态切换规则（基于遥控器拨杆 s1/s2）：
  *   - s1=2, s2=2 (或离线) -> STOP
- *   - s1=3, s2=3          -> 图传目标到位时 GYRO_SPIN，否则 MOUSE_ROTATE（键鼠失效时 STOP）
+ *   - s1=3, s2=3          -> Ctrl 切换 GYRO_SPIN / MOUSE_ROTATE（键鼠失效时 STOP）
  *   - 其余七种有效组合    -> JOYSTICK_ROTATE
  * FOLLOW_GIMBAL / NOT_FOLLOW 保留，当前拨杆映射不进入这两个模式。
  *
  * 使用方法：
  *   1. 调用 Init() 初始化
- *   2. 调用 StateUpdate(s1, s2, online, keyboard_valid, transfer_image_at_target) 更新状态
+ *   2. 调用 StateUpdate(s1, s2, online, keyboard_valid, gyro_ready) 更新状态
  *   3. 调用 Get_wz_cmd(yaw_offset_rad, stick_x, mouse_x, max_wz) 获取角速度
  *   4. 定时调用 TIM_Calculate_PeriodElapsedCallback() 维护计时
  */
@@ -27,27 +27,43 @@ namespace ChassisConfig
 {
     // 四轮顺序：前左(0/ID1)、前右(1/ID2)、后右(2/ID3)、后左(3/ID4)。方向系数只取 +1 或 -1。
     constexpr float steer_direction[4] = {-1, -1, -1, -1};
-    constexpr float drive_direction[4] = {-1, 1, -1, 1};
+    constexpr float drive_direction[4] = {1, -1, -1, 1};
     // 物理电机 ID（1~4 对应 3508 的 0x201~0x204 与 6020 的 0x205~0x208）。
     constexpr uint8_t drive_motor_id[4] = {1, 2, 3, 4};
     constexpr uint8_t steer_motor_id[4] = {1, 2, 3, 4};
-    constexpr float DEG_TO_RAD = 3.14159265358979323846f / 180.0f;
+    constexpr float DEG_TO_RAD = 3.14159265358979323846f / 180.0f; // 角度（°）转弧度的乘数。
     // 轮子朝车体正前方时的 6020 原始编码器角度，rad（逻辑轮序：左前ID1、右前ID2、右后ID3、左后ID4）。
     constexpr float steer_zero_rad[4] = {
-        118.65f * DEG_TO_RAD, // 左前 (ID 1)
-        297.64f * DEG_TO_RAD, // 右前 (ID 2)
-        118.6f * DEG_TO_RAD,  // 右后 (ID 3)
-        297.37f * DEG_TO_RAD  // 左后 (ID 4)
+        251.455078f * DEG_TO_RAD, // 左前 (ID 1)
+        226.977539f * DEG_TO_RAD, // 右前 (ID 2)
+        132.099609f * DEG_TO_RAD, // 右后 (ID 3)
+        278.305664f * DEG_TO_RAD  // 左后 (ID 4)
     };
     // 完成零位、方向和控制参数标定后才允许开启八电机输出。
     constexpr bool SWERVE_CALIBRATED = true;
 
-    constexpr float CHASSIS_MAX_VX_M_S = 3.75f; // 前后速度上限，m/s
-    constexpr float MAX_VY_M_S = 3.75f;          // 左右速度上限，m/s
+    constexpr float CHASSIS_MAX_VX_M_S = 2.5f; // 前后速度上限，m/s
+    constexpr float MAX_VY_M_S = 2.5f;          // 左右速度上限，m/s
     constexpr float MAX_WZ_RAD_S = 2.5f;        // 普通转向角速度上限，rad/s
-    constexpr float GYRO_SPIN_WZ_RAD_S = 4.0f;  // 图传目标到位后的自旋角速度，rad/s
+    constexpr float GYRO_SPIN_WZ_RAD_S = 4.0f;  // 自旋角速度，rad/s
+    // 图传旋转中心相对底盘中心的位置，mm，前 X、左 Y。
+    constexpr float GYRO_CENTER_X_MM = -60.88f; // 图传相对底盘中心的纵向偏移（mm），前正后负，用于补偿横向速度。
+    constexpr float GYRO_CENTER_Y_MM = 232.92f; // 图传相对底盘中心的横向偏移（mm），左正右负，用于补偿纵向速度。
     // 键鼠平移启动斜坡：每周期增加的 m/s；1 ms 下对应 8 m/s²。
     constexpr float KEYBOARD_SPEED_RAMP_STEP = 0.008f;
+    // 双环 Kp 分两段线性变化：0～10° 从 MIN 到 MID，10～20° 从 MID 到 MAX。
+    constexpr float STEER_KP_RANGE_RAD = 10.0f * DEG_TO_RAD; // 舵向角误差达到此值（rad）时，双环 Kp 的第一段插值结束。
+    constexpr float STEER_ANGLE_KP_MIN = 16.0f; // 舵向角误差为零时的舵向角度环比例增益。
+    constexpr float STEER_ANGLE_KP_MID = 24.0f; // 第一段插值结束时的舵向角度环比例增益。
+    constexpr float STEER_ANGLE_KP_MAX = 26.0f; // 达到全量前馈阈值后的舵向角度环比例增益。
+    constexpr float STEER_SPEED_KP_MIN = 1.7f; // 舵向角误差为零时的舵向速度环比例增益。
+    constexpr float STEER_SPEED_KP_MID = 2.4f; // 第一段插值结束时的舵向速度环比例增益。
+    constexpr float STEER_SPEED_KP_MAX = 2.5f; // 达到全量前馈阈值后的舵向速度环比例增益。
+    // 大角度增益与速度前馈共用第二段，20° 以上保持全量。
+    constexpr float STEER_FF_START_RAD = STEER_KP_RANGE_RAD; // 舵向角误差超过此值（rad）后，开始增加速度前馈和第二段 Kp。
+    constexpr float STEER_FF_FULL_RAD = 20.0f * DEG_TO_RAD; // 达到此角误差（rad）后使用全量前馈和最大 Kp，须大于起始阈值。
+    constexpr float STEER_FF_V_PER_RAD_S = 0.15f; // V/(rad/s)
+    constexpr float STEER_SPEED_RAMP_STEP = 1.0f; // 舵向加速步长，rad/s 每周期，1 ms 时为 1000 rad/s²。
     constexpr int MOUSE_TURN_DEADZONE_COUNTS = 6; // 鼠标 X 死区，含边界
     // 鼠标 X 每 count 对应的旋转角速度，rad/s；当前为 1°/s。
     constexpr float MOUSE_TURN_RAD_S_PER_COUNT = 1.0f * 3.14159265358979323846f / 180.0f;
@@ -61,7 +77,7 @@ enum Enum_Chassis_Mode
     CHASSIS_NOT_FOLLOW,      // 不跟随云台（独立运动）
     CHASSIS_JOYSTICK_ROTATE, // 右摇杆直接控制旋转
     CHASSIS_MOUSE_ROTATE,    // 鼠标 X 直接控制旋转
-    CHASSIS_GYRO_SPIN,       // 图传90°目标到位后自旋
+    CHASSIS_GYRO_SPIN,       // 偏轴自旋
     CHASSIS_MODE_COUNT       // 状态总数
 };
 
@@ -82,9 +98,9 @@ public:
      * @param s2  右拨杆值 (1/2/3)
      * @param equipment_online  遥控器/云台是否在线
      */
-    // 双中时键盘失效则停车；图传请求90°且有效反馈到位才允许自旋。
+    // 双中时键盘失效则停车；图传舵机到达 90° 且 Yaw 就绪才允许自旋。
     void StateUpdate(uint8_t s1, uint8_t s2, bool equipment_online,
-                     bool keyboard_valid, bool transfer_image_at_target = false,
+                     bool keyboard_valid, bool gyro_ready = false,
                      bool ctrl_pressed = false);
 
     /**
@@ -109,6 +125,7 @@ public:
 
     // 任务读取当前模式的角速度上限，普通转向保持原有限幅。
     float Get_wz_limit(float normal_max_wz_rad_s) const;
+    void Apply_Gyro_Offset(float target[3]) const;
 
     // 保留原跟随 PID 接口，当前 Z 键跟随停用。
     float Get_follow_wz_cmd(float yaw_offset_rad);
@@ -136,7 +153,7 @@ private:
     ALG::PID::PID follow_pid;
 
     // 死区阈值（弧度）
-    static constexpr float DEADZONE = 0.030f;
+    static constexpr float DEADZONE = 0.030f; // 仅用于云台跟随，偏航误差绝对值小于该值（rad）时输出零角速度。
 
 public:
     Chassis_FSM(float kp = 0.0f, float ki = 0.0f, float kd = 0.0f,

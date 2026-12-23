@@ -16,8 +16,8 @@
 #define BMI088_SUPPLY_DIVIDER_RATIO 11.0f
 #define BMI088_CALIBRATION_MAX_DRIFT_DEG_MIN 0.1f
 
-// This board's stationary gyro bias (50 C) from bmi数据18.csv + bmi数据19.csv
-// and Z-axis scale factor from flat +/-100 deg rotation vs HI12 in bmi数据19.csv.
+// Stationary gyro bias from bmi_COM67_20261222_213807.csv, 150-360 s at 50 C (CH18-20, unique CH1).
+// Z scale retained from the previous HI12 rotation test (bmi数据19.csv).
 #ifndef BMI088_USE_BOARD_GYRO_CALIBRATION
 #define BMI088_USE_BOARD_GYRO_CALIBRATION 1
 #endif
@@ -45,9 +45,9 @@ namespace BMI088_Calibration
 {
 // Corrected gyro: corrected = (measured - Gyro_Bias) * Gyro_Scale.
 static const float Gyro_Bias[3] = {
-    -0.0054275f,
-    -0.0053781f,
-    -0.0000414f
+    0.00372117f,
+    -0.00159816f,
+    0.00385060f
 };
 static const float Gyro_Scale[3] = {
     1.0f,

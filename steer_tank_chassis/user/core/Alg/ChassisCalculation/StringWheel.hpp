@@ -181,7 +181,7 @@ namespace Alg::CalculationBase
              * 根据已设置的底盘受力情况，计算每个轮子需要产生的扭矩
              * 使用舵轮逆向动力学公式
              */
-            void InverseDynamics()
+            void InverseDynamics(double dls_ratio = 0.0)
             {
                 double rows[4][3], normal[3][3] = {}, allocation[3];
                 const double demand[3] = {GetFx(), GetFy(), GetTorque()/R};
@@ -191,8 +191,7 @@ namespace Alg::CalculationBase
                                    R*sinf(Wheel_Azimuth[i]), R, rows[i]);
                     WheelMath::AddOuter(rows[i], normal);
                 }
-                // 求最小范数轮缘力；舵角降秩时只保留可产生的合力/转矩分量。
-                WheelMath::Solve(normal, demand, allocation);
+                WheelMath::Solve(normal, demand, allocation, dls_ratio);
                 for(int i = 0; i < 4; i++)
                     MotorTorque[i] = static_cast<float>(S * (rows[i][0]*allocation[0] +
                                                            rows[i][1]*allocation[1] + rows[i][2]*allocation[2]));
@@ -207,10 +206,10 @@ namespace Alg::CalculationBase
              * 先设置底盘受力情况，然后执行逆向动力学计算
              * 使用前必须先调用 void Set_current_steer_angles(float angle, int index)
              */
-            void OmniInvDynamics(float fx, float fy, float torque)
+            void OmniInvDynamics(float fx, float fy, float torque, double dls_ratio = 0.0)
             {
                 Set_FxFyTor(fx, fy, torque);
-                InverseDynamics();
+                InverseDynamics(dls_ratio);
             }
 
             /**

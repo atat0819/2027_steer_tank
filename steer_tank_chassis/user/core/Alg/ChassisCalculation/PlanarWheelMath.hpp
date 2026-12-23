@@ -28,8 +28,9 @@ namespace Alg::CalculationBase::WheelMath
     }
 
     // 对称半正定 3x3 矩阵的伪逆乘 rhs；最多 24 次 Jacobi 旋转，无堆内存。
-    // 舵角平行时矩阵会降秩，丢弃小于最大特征值 1e-6 的方向，只求可实现的部分。
-    inline void Solve(const double normal[3][3], const double rhs[3], double result[3])
+    // dls_ratio 为零时使用原伪逆；非零时按最弱方向自适应增加对角阻尼。
+    inline void Solve(const double normal[3][3], const double rhs[3], double result[3],
+                      double dls_ratio = 0.0)
     {
         double a[3][3], vectors[3][3] = {{1,0,0},{0,1,0},{0,0,1}};
         double scale = 0;
@@ -65,14 +66,20 @@ namespace Alg::CalculationBase::WheelMath
                 vectors[k][q] = s*vp + c*vq;
             }
         }
-        double largest = 0;
-        for (int i = 0; i < 3; ++i) if (a[i][i] > largest) largest = a[i][i];
+        double largest = 0, smallest = a[0][0];
+        for (int i = 0; i < 3; ++i)
+        {
+            if (a[i][i] > largest) largest = a[i][i];
+            if (a[i][i] < smallest) smallest = a[i][i];
+        }
+        const double lambda_sq = dls_ratio > 0 ? std::fmax(0.0, largest * dls_ratio - smallest) : 0.0;
         for (int k = 0; k < 3; ++k)
         {
-            if (a[k][k] <= largest * 1e-6) continue;
+            const double denominator = a[k][k] + lambda_sq;
+            if (denominator <= largest * 1e-6) continue;
             double projection = 0;
             for (int i = 0; i < 3; ++i) projection += vectors[i][k] * rhs[i];
-            for (int i = 0; i < 3; ++i) result[i] += vectors[i][k] * projection / a[k][k];
+            for (int i = 0; i < 3; ++i) result[i] += vectors[i][k] * projection / denominator;
         }
     }
 }

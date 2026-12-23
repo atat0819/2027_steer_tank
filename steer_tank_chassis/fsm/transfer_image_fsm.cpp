@@ -1,5 +1,4 @@
 #include "transfer_image_fsm.hpp"
-#include <cmath>
 
 void Class_Transfer_Image_FSM::Init()
 {
@@ -7,20 +6,16 @@ void Class_Transfer_Image_FSM::Init()
     target_requested_ = false;
     was_keymouse_ = false;
     b_was_pressed_ = false;
-    feedback_valid_ = false;
-    current_angle_deg_ = 0.0f;
     command_sent_ = false;
     last_command_tick_ = 0;
 }
 
 void Class_Transfer_Image_FSM::Update(bool enabled, bool is_keymouse, bool b_pressed,
-                                      bool feedback_valid, float current_angle_deg, bool gyro_active)
+                                      uint32_t now, bool gyro_active)
 {
     const bool was_enabled = Is_Enabled();
     const bool previous_target_requested = target_requested_;
-    feedback_valid_ = feedback_valid;
-    current_angle_deg_ = current_angle_deg;
-    if (!enabled || !feedback_valid)
+    if (!enabled)
     {
         if (Get_State() != TRANSFER_IMAGE_DISABLED)
         {
@@ -52,8 +47,7 @@ void Class_Transfer_Image_FSM::Update(bool enabled, bool is_keymouse, bool b_pre
         command_sent_ = false;
     }
 
-    const bool at_target = target_requested_
-        ? is_upto_target_position() : is_upto_home_position();
+    const bool at_target = command_sent_ && now - last_command_tick_ >= MOVE_TIME_MS;
     const uint8_t next_state = target_requested_
         ? (at_target ? TRANSFER_IMAGE_TARGET_HOLD : TRANSFER_IMAGE_MOVING_TO_TARGET)
         : (at_target ? TRANSFER_IMAGE_HOME_HOLD : TRANSFER_IMAGE_RETURNING_HOME);
@@ -63,21 +57,9 @@ void Class_Transfer_Image_FSM::Update(bool enabled, bool is_keymouse, bool b_pre
     }
 }
 
-bool Class_Transfer_Image_FSM::is_upto_target_position() const
+bool Class_Transfer_Image_FSM::Need_Send_Command() const
 {
-    return feedback_valid_ &&
-           std::fabs(current_angle_deg_ - TARGET_ANGLE_DEG) <= POSITION_TOLERANCE_DEG;
-}
-
-bool Class_Transfer_Image_FSM::is_upto_home_position() const
-{
-    return feedback_valid_ &&
-           std::fabs(current_angle_deg_ - HOME_ANGLE_DEG) <= POSITION_TOLERANCE_DEG;
-}
-
-bool Class_Transfer_Image_FSM::Need_Send_Command(uint32_t now) const
-{
-    return !command_sent_ || (!Is_Enabled() && now - last_command_tick_ >= 100U);
+    return !command_sent_;
 }
 
 void Class_Transfer_Image_FSM::Mark_Command_Sent(uint32_t now)

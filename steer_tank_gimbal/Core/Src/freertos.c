@@ -152,11 +152,7 @@ void StartDefaultTask(void *argument)
   /* init code for USB_DEVICE */
   MX_USB_DEVICE_Init();
   /* USER CODE BEGIN StartDefaultTask */
-  /* Infinite loop */
-  for(;;)
-  {
-    osThreadExit();
-  }
+  vTaskDelete(NULL);
   /* USER CODE END StartDefaultTask */
 }
 

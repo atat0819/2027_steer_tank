@@ -1,6 +1,6 @@
 # RA8-U35H-M 单圈舵机
 
-`FashionStarServo.hpp` 声明类和接口，`FashionStarServo.cpp` 实现协议收发与解析；两文件已加入 Keil 的 `Bsp` 分组。
+`FashionStarServo_uart.hpp` 声明类和接口，`FashionStarServo_uart.cpp` 实现协议收发与解析；两文件已加入 Keil 的 `Bsp` 分组。
 
 底盘使用 UC-01，UART10 沿用当前源码230400、8N1，舵机端波特率需一致。PE3/TX 接 UC-01 RX，PE2/RX 接 UC-01 TX，两板共地。UART10 RX 使用普通 DMA+Idle；回调和接收重启由 `RtosTask/remote_task.cpp` 处理。UART7用于HI12，保持921600、8N1。
 
