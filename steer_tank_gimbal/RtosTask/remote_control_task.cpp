@@ -114,12 +114,11 @@ extern "C" void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart)
 
 }
 
-//虚拟串口假回调 (见USB_DEVICE\App\usbd_cdc_if.c)
+//虚拟串口回调 (见USB_DEVICE\App\usbd_cdc_if.c)
 extern "C" void USB_Receive_Callback(uint8_t *Buf, uint32_t Len)
 {
-    // 视觉上位机接底盘 USB，云台只接受 USART3 转发的目标。
-    (void)Buf;
-    (void)Len;
+    // 云台 USB 用于 VOFA+ 调试与 Pitch 参数辨识启停命令（视觉上位机接底盘 USB）。
+    PitchId_HandleUsbRx(Buf, Len);
 }
 
 // ==================== 任务函数 ====================
@@ -208,12 +207,12 @@ extern "C" void remote_control_task(void *argument)
             feeder_motor.sendCAN();
 
             friction_motor.setCAN(0, 2);
+            friction_motor.setCAN(0, 1);
             friction_motor.setCAN(0, 3);
-            friction_motor.setCAN(0, 4);
             friction_motor.sendCAN();
         }
 
-        // HI12 当前仅接收；相机反馈由 CAN 任务采样 BMI088 并经 USART3 回传。
+        // CAN 任务采样 HI12 用于 Pitch 控制，相机姿态经 USART3 回传。
 
         Watchdog_RecordHeartbeat(WATCHDOG_TASK_REMOTE);
         vTaskDelay(2);

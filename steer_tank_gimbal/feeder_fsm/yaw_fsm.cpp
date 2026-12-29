@@ -12,16 +12,23 @@ void Yaw_FSM::Update_Limits(float pitch_deg)
     const auto &a = kLimits[i - 1];
     const auto &b = kLimits[i];
     const float t = std::clamp((pitch_deg - a.pitch_deg) / (b.pitch_deg - a.pitch_deg), 0.0f, 1.0f);
-    const float left = a.left_deg + t * (b.left_deg - a.left_deg);
-    const float right = a.right_deg + t * (b.right_deg - a.right_deg);
-    min_angle_rad_ = (left + kLimitMarginDeg) * kDegToRad;
-    max_angle_rad_ = (right - kLimitMarginDeg) * kDegToRad;
+    // 过渡区从高位软限位线性收至机械中位。低位空间不足时，力矩边界最多收至中位。
+    float left = a.left_deg + t * (b.left_deg - a.left_deg) + kLimitMarginDeg;
+    float right = a.right_deg + t * (b.right_deg - a.right_deg) - kLimitMarginDeg;
+    if (b.pitch_deg == kLockPitchDeg)
+    {
+        left = (1.0f - t) * (a.left_deg + kLimitMarginDeg) + t * kCenterDeg;
+        right = (1.0f - t) * (a.right_deg - kLimitMarginDeg) + t * kCenterDeg;
+    }
+    min_angle_rad_ = std::min(left, kCenterDeg) * kDegToRad;
+    max_angle_rad_ = std::max(right, kCenterDeg) * kDegToRad;
 }
 
 void Yaw_FSM::Reset()
 {
     mode_ = Mode::Stop;
     target_angle_ = 0.0f;
+    force_center_ = false;
 }
 
 void Yaw_FSM::Update(const Struct_Yaw_Input &input, float current_angle, uint32_t now_tick)
@@ -37,13 +44,34 @@ void Yaw_FSM::Update(const Struct_Yaw_Input &input, float current_angle, uint32_
 
     Update_Limits(input.pitch_deg);
 
+    // Pitch 下降时编码器角增大。记录转向前的极值，慢速移动也能越过抖动死区。
+    const bool was_forced = force_center_;
+    if (mode_ == Mode::Stop)
+        pitch_extreme_deg_ = input.pitch_deg;
+    if (input.pitch_deg >= kLockPitchDeg)
+        force_center_ = true;
+    else if (input.pitch_deg <= kFullPitchDeg)
+        force_center_ = false;
+    else if (force_center_)
+        force_center_ = input.pitch_deg > pitch_extreme_deg_ - kDirectionDeadbandDeg;
+    else
+        force_center_ = pitch_extreme_deg_ <= kFullPitchDeg ||
+                        input.pitch_deg >= pitch_extreme_deg_ + kDirectionDeadbandDeg;
+    if (was_forced != force_center_ || input.pitch_deg <= kFullPitchDeg ||
+        input.pitch_deg >= kLockPitchDeg)
+        pitch_extreme_deg_ = input.pitch_deg;
+    else
+        pitch_extreme_deg_ = force_center_ ? std::max(pitch_extreme_deg_, input.pitch_deg)
+                                          : std::min(pitch_extreme_deg_, input.pitch_deg);
+
     // 鼠标接管时锚定当前角，然后累加本周期位移。
-    if (input.is_keymouse && input.mouse_active)
+    if (!force_center_ && input.is_keymouse && input.mouse_active)
     {
         if (mode_ != Mode::Mouse || input.reanchor)
             target_angle_ = current_angle;
         mode_ = Mode::Mouse;
-        target_angle_ += static_cast<float>(input.mouse_delta_x) * kMouseRadPerCount;
+        if (!was_forced)
+            target_angle_ += static_cast<float>(input.mouse_delta_x) * kMouseRadPerCount;
     }
     // 正常输入下从停止或鼠标控制进入回中时，以当前角为起点。
     else if (mode_ != Mode::Center)
@@ -56,7 +84,8 @@ void Yaw_FSM::Update(const Struct_Yaw_Input &input, float current_angle, uint32_
         const float step = CENTER_SPEED_RAD_S * static_cast<float>(elapsed_ms) / 1000.0f;
         target_angle_ += std::clamp(kCenterAngleRad - target_angle_, -step, step);
     }
-    target_angle_ = std::clamp(target_angle_, min_angle_rad_, max_angle_rad_);
+    target_angle_ = input.pitch_deg >= kLockPitchDeg ? kCenterAngleRad :
+                    std::clamp(target_angle_, min_angle_rad_, max_angle_rad_);
 }
 
 bool Yaw_FSM::Is_Soft_Limit_Active(float current_angle) const

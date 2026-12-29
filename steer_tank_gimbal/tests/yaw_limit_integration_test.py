@@ -13,13 +13,13 @@ for axis, motor in (("pitch", 1),):
     assert task.index(f"{axis}_gimbal_fsm.Update({axis}_input, {axis}_current_angle)") < task.index(update)
     assert task.index(update) < task.index(f"{axis}_target_angle = {axis}_gimbal_fsm.Get_Target_Angle()")
     assert task.index(f"{axis}_control_output = BSP::Motor::DM::ClampMitCommandValue(") < task.index(guard)
-    assert task.index(guard) < task.index(f"pitch_motor.ctrl_Mit({motor}, 0.0f, pitch_target_speed, 0.0f, pitch_mit_kd, pitch_feedforward)")
+    assert task.index(guard) < task.index(f"pitch_motor.ctrl_Mit({motor}, 0.0f, pitch_mit_velocity, 0.0f, pitch_mit_kd, pitch_feedforward)")
     assert f"{axis}_mode_changed != 0U || {axis}_limit_reset != 0U" in task
     assert f"{axis}_gimbal_fsm.Take_Limit_Reset_Flag()" in task
 
-assert "pitch_gimbal_fsm.Update_Angle_Limit(pitch_current_angle, pitch_current_angle)" in task
-assert "pitch_gimbal_fsm_config.min_angle = DegreesToRadians(34.2f)" in task
-assert "pitch_gimbal_fsm_config.max_angle = DegreesToRadians(67.9f)" in task
+assert "pitch_gimbal_fsm.Update_Angle_Limit(dm4340_state[1].angle_rad, pitch_current_angle)" in task
+assert "pitch_gimbal_fsm_config.min_angle = DegreesToRadians(-96.0f)" in task
+assert "pitch_gimbal_fsm_config.max_angle = DegreesToRadians(-64.0f)" in task
 assert "Set_Angle_Limit_Enabled" not in task
 assert "pitch_gimbal_fsm_config.limit_target_angle = 0U" in task
 assert "pitch_gimbal_fsm_config.limit_upper_torque = 0U" in task

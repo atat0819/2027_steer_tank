@@ -5,7 +5,7 @@
 
 /* Default is ON. Runtime switch: g_bmi088_heater_enable (0/1). */
 #ifndef BMI088_HEATER_DEFAULT_ENABLE
-#define BMI088_HEATER_DEFAULT_ENABLE 1
+#define BMI088_HEATER_DEFAULT_ENABLE 0
 #endif
 
 #define BMI088_HEATER_TARGET_C 50.0f

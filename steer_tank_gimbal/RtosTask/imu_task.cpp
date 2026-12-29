@@ -454,7 +454,7 @@ void imu_task(void *)
     imu_handle = xTaskGetCurrentTaskHandle();
     sample_queue = xQueueCreate(32, sizeof(Sample));
     if (sample_queue == nullptr || HAL_TIM_Base_Start(&htim2) != HAL_OK ||
-        HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4) != HAL_OK)
+        (g_bmi088_heater_enable != 0U && HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4) != HAL_OK))
     {
         BMI088_IO_SetHeaterDuty(0);
         ++task_state.init_failures;

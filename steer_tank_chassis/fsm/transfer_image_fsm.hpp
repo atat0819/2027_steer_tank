@@ -17,7 +17,7 @@ class Class_Transfer_Image_FSM : public Class_FSM
 {
 public:
     static constexpr float HOME_ANGLE_DEG = 0.0f; // 回收位置（°）。首次使能、退出键鼠模式或按 B 收回时使用。
-    static constexpr float TARGET_ANGLE_DEG = 90.0f; // 展开位置（°）。双中挡按 B 请求展开，自旋期间忽略 B。
+    static constexpr float TARGET_ANGLE_DEG = 120.0f; // 展开位置（°）。双中挡按 B 请求展开，自旋期间忽略 B。
     // PWM 写入成功后的预计到位时间，无实际角度反馈。
     static constexpr uint16_t MOVE_TIME_MS = 1000; // 展开和回收共用的等待时间（ms）。到期后按目标位置保持，展开到期才允许申请自旋。
 

@@ -304,6 +304,7 @@ extern "C" void can_send_task(void *argument)
 
     auto &fdcan1 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
     auto &fdcan2 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
+    auto &fdcan3 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
 /************************************************************************************** */
 /************************************************************************************** */
     fdcan1.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
@@ -320,7 +321,7 @@ extern "C" void can_send_task(void *argument)
 /************************************************************************************** */
     // 板间输入改为 USART3；解析和心跳更新由 remote_task 的 UART lambda 接入。
 /************************************************************************************** */
-   fdcan2.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
+    fdcan2.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
         if ((frame.id == 0x205 || frame.id == 0x206) && frame.dlc == 8 && !frame.is_extended_id && !frame.is_remote_frame) {
            gantry_3508_motor.Parse(frame);
        }
@@ -333,7 +334,7 @@ extern "C" void can_send_task(void *argument)
     // 通知龙门架任务 FDCAN 接收回调已准备好。
     gantry_fdcan_ready = true;
 
-    HAL::FDCAN::get_fdcan_bus_instance().get_fdcan3().register_rx_callback(
+    fdcan3.register_rx_callback(
         [](const HAL::FDCAN::Frame &frame) {
             if (frame.id == 0x777 && frame.dlc == 8 && !frame.is_extended_id && !frame.is_remote_frame)
                 supercap.parse(frame);

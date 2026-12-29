@@ -11,7 +11,10 @@ start = source.index("void vofa_sendN(const float *data, uint8_t count)\n{")
 sender = source[start:source.index("\n}", start) + 2]
 sample_start = source.index("void vofa_send_usb_sample(")
 sample_sender = source[sample_start:source.index("\n}", sample_start) + 2]
-assert source.index("Gimbal485_UpdateFeedback(feedback);") < source.index("vofa_send_imu(camera_imu);") < source.index("Watchdog_RecordHeartbeat(WATCHDOG_TASK_CAN_SEND);")
+pitch_id_start = source.index("void vofa_send_pitch_id_sample(")
+pitch_id_sender = source[pitch_id_start:source.index("\n}", pitch_id_start) + 2]
+assert source.index("Gimbal485_UpdateFeedback(feedback);") < source.index("vofa_send_pitch_id_sample(") < source.index("Watchdog_RecordHeartbeat(WATCHDOG_TASK_CAN_SEND);")
+assert "vofa_send_imu(bmi);" not in source
 imu_start = source.index("static void vofa_send_imu(const BMI088_State &bmi)\n{")
 imu_sender = source[imu_start:source.index("\n}", imu_start) + 2]
 rtos = (root / "Core/Src/freertos.c").read_text(encoding="utf-8")
@@ -61,6 +64,7 @@ uint8_t CDC_Transmit_HS(uint8_t *, uint16_t);
 BUFFER
 SENDER
 SAMPLE_SENDER
+PITCH_ID_SENDER
 IMU_SENDER
 uint8_t CDC_Transmit_HS(uint8_t *data, uint16_t length) {
     assert(length <= sizeof(captured) && length <= sizeof(send_str2));
@@ -122,15 +126,43 @@ int main() {
     vofa_send_usb_sample(9.0f, 8.0f, 7.0f, 6.0f);
     assert(calls == before + 1);
     hUsbDeviceHS.pClassData = &cdc;
+    cdc.TxState = 0;
+    const unsigned pitch_before = calls;
+    vofa_send_pitch_id_sample(1.25f, -0.5f, 0.75f, 2.5f, 2.25f, -1.2f, 0.8f,
+                              -0.48f, 0.72f, -0.3f, 0.6f, true, false, true, 3U);
+    assert(calls == pitch_before + 1 && sent_length == 64);
+    const float expected_pitch_id[15] = {
+        1.25f, -0.5f, 0.75f, 2.5f, 2.25f, -1.2f, 0.8f,
+        -0.48f, 0.72f, -0.3f, 0.6f, 1.0f, 0.0f, 1.0f, 3.0f
+    };
+    assert(std::memcmp(captured, expected_pitch_id, sizeof(expected_pitch_id)) == 0);
+    assert(std::memcmp(captured + sizeof(expected_pitch_id), tail, sizeof(tail)) == 0);
+    std::memcpy(pending, send_str2, sizeof(pending));
+    vofa_send_pitch_id_sample(9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f, 3.0f,
+                              2.0f, 1.0f, 0.0f, -1.0f, false, true, false, 7U);
+    assert(calls == pitch_before + 1 && std::memcmp(pending, send_str2, sizeof(pending)) == 0);
+    cdc.TxState = 0;
+    hUsbDeviceHS.pClassData = nullptr;
+    vofa_send_pitch_id_sample(9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f, 3.0f,
+                              2.0f, 1.0f, 0.0f, -1.0f, false, true, false, 7U);
+    assert(calls == pitch_before + 1);
+    hUsbDeviceHS.pClassData = &cdc;
+    cdc.TxState = 0;
+    vofa_send_pitch_id_sample(2.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                              0.0f, 0.0f, 0.0f, 0.0f, false, true, false, 4U);
+    assert(calls == pitch_before + 2 && sent_length == 64);
+    float bool_flags[4];
+    std::memcpy(bool_flags, captured + 11 * 4, sizeof(bool_flags));
+    assert(bool_flags[0] == 0.0f && bool_flags[1] == 1.0f && bool_flags[2] == 0.0f && bool_flags[3] == 4.0f);
     float ch[30];
     BMI088_State bmi{};
     fill_sample(&bmi);
     vofa_send_imu(bmi);
-    assert(calls==before+1);
+    assert(calls==pitch_before+2);
     hUsbDeviceHS.dev_state=USBD_STATE_CONFIGURED;
     cdc.TxState=1;
     vofa_send_imu(bmi);
-    assert(calls==before+1);
+    assert(calls==pitch_before+2);
     cdc.TxState=0;
     vofa_send_imu(bmi);
     std::memcpy(ch, captured, sizeof(ch));
@@ -149,7 +181,7 @@ int main() {
     std::memcpy(ch, captured, sizeof(ch));
     assert(ch[5]==0 && ch[28]==42);
 }
-'''.replace("BUFFER", buffer).replace("SAMPLE_SENDER", sample_sender).replace("IMU_SENDER", imu_sender).replace("SENDER", sender)
+'''.replace("BUFFER", buffer).replace("SAMPLE_SENDER", sample_sender).replace("PITCH_ID_SENDER", pitch_id_sender).replace("IMU_SENDER", imu_sender).replace("SENDER", sender)
 
 with tempfile.TemporaryDirectory(prefix="usb_vofa_") as directory:
     cpp, exe = Path(directory) / "test.cpp", Path(directory) / "test.exe"
@@ -159,3 +191,4 @@ with tempfile.TemporaryDirectory(prefix="usb_vofa_") as directory:
     subprocess.run([str(exe)], check=True)
 print("PASS: USB JustFloat 30 channels, payload/tail, bounds and busy guards")
 print("PASS: USB four-channel sample order, frame length and unavailable/busy guards")
+print("PASS: USB 15-channel Pitch ID order, 64-byte frame, flags/state and unavailable/busy guards")

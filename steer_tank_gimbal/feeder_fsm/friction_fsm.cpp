@@ -3,6 +3,10 @@
 
 using Remote = BSP::REMOTE_CONTROL::RemoteController;
 
+float left_friction_direction = 1.0f;   // 左轮 ID2，+1 正转，-1 反转
+float right_friction_direction = 1.0f;  // 右轮 ID1，+1 正转，-1 反转
+float bottom_friction_direction = -1.0f; // 下轮 ID3，+1 正转，-1 反转
+
 void Class_Friction_FSM::Init()
 {
     Class_FSM::Init(FRICTION_STATUS_COUNT, FRICTION_STOP);
@@ -10,15 +14,22 @@ void Class_Friction_FSM::Init()
     right_control_output = 0.0f;
     bottom_control_output = 0.0f;
     current_mode = FRICTION_MODE_STOP;
+    state_enter_ms = 0U;
+}
+
+void Class_Friction_FSM::Enter_Status(uint8_t next_status, uint32_t now_ms)
+{
+    Set_Status(next_status);
+    state_enter_ms = now_ms;
 }
 
 bool Class_Friction_FSM::Is_Speed_Ready(float left_speed,
                                         float right_speed,
                                         float bottom_speed) const
 {
-    return left_speed >= -READY_SPEED_THRESHOLD &&
-           right_speed >= -READY_SPEED_THRESHOLD &&
-           bottom_speed >= -READY_SPEED_THRESHOLD;
+    return left_speed * left_friction_direction >= READY_SPEED_THRESHOLD &&
+           right_speed * right_friction_direction >= READY_SPEED_THRESHOLD &&
+           bottom_speed * bottom_friction_direction >= READY_SPEED_THRESHOLD;
 }
 
 static uint8_t DetermineFrictionMode(const struct Struct_Friction_Input &input)
@@ -63,7 +74,8 @@ static uint8_t DetermineFrictionMode(const struct Struct_Friction_Input &input)
 void Class_Friction_FSM::Update(const Struct_Friction_Input &input,
                                 float left_speed,
                                 float right_speed,
-                                float bottom_speed)
+                                float bottom_speed,
+                                uint32_t now_ms)
 {
     current_mode = DetermineFrictionMode(input);
 
@@ -72,7 +84,7 @@ void Class_Friction_FSM::Update(const Struct_Friction_Input &input,
         left_control_output = 0.0f;
         right_control_output = 0.0f;
         bottom_control_output = 0.0f;
-        Set_Status(FRICTION_STOP);
+        Enter_Status(FRICTION_STOP, now_ms);
     }
     else
     {
@@ -85,38 +97,38 @@ void Class_Friction_FSM::Update(const Struct_Friction_Input &input,
 
         if (current_mode == FRICTION_MODE_ON)
         {
-            Set_Status(FRICTION_STARTING);
+            Enter_Status(FRICTION_STARTING, now_ms);
         }
         break;
 
     case FRICTION_STARTING:
-        left_control_output = -TARGET_SPEED;
-        right_control_output = -TARGET_SPEED;
-        bottom_control_output = -TARGET_SPEED;
+        left_control_output = left_friction_direction * TARGET_SPEED;
+        right_control_output = right_friction_direction * TARGET_SPEED;
+        bottom_control_output = bottom_friction_direction * TARGET_SPEED;
 
         if (current_mode == FRICTION_MODE_STOP)
         {
-            Set_Status(FRICTION_STOP);
+            Enter_Status(FRICTION_STOP, now_ms);
         }
         else if (Is_Speed_Ready(left_speed, right_speed, bottom_speed) &&
-                 Status[FRICTION_STARTING].Count_Time >= STARTING_TIME_COUNT)
+                 static_cast<uint32_t>(now_ms - state_enter_ms) >= STARTING_TIME_MS)
         {
-            Set_Status(FRICTION_READY);
+            Enter_Status(FRICTION_READY, now_ms);
         }
         break;
 
     case FRICTION_READY:
-        left_control_output = -TARGET_SPEED;
-        right_control_output = -TARGET_SPEED;
-        bottom_control_output = -TARGET_SPEED;
+        left_control_output = left_friction_direction * TARGET_SPEED;
+        right_control_output = right_friction_direction * TARGET_SPEED;
+        bottom_control_output = bottom_friction_direction * TARGET_SPEED;
 
         if (current_mode == FRICTION_MODE_STOP)
         {
-            Set_Status(FRICTION_STOP);
+            Enter_Status(FRICTION_STOP, now_ms);
         }
         else if (!Is_Speed_Ready(left_speed, right_speed, bottom_speed))
         {
-            Set_Status(FRICTION_STARTING);
+            Enter_Status(FRICTION_STARTING, now_ms);
         }
         break;
 
@@ -124,7 +136,7 @@ void Class_Friction_FSM::Update(const Struct_Friction_Input &input,
         left_control_output = 0.0f;
         right_control_output = 0.0f;
         bottom_control_output = 0.0f;
-        Set_Status(FRICTION_STOP);
+        Enter_Status(FRICTION_STOP, now_ms);
         break;
     }
     }

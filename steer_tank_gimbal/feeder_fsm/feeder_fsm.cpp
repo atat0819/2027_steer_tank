@@ -15,13 +15,24 @@ void Class_Feeder_FSM::Init()
     last_trigger_pressed         = 0;
     current_mode                 = FEEDER_MODE_STOP;
     current_trigger_pressed      = 0;
+    fwd_armed                    = 1;
+    rev_armed                    = 1;
     single_shot_pending          = 0;
     manual_reverse_pending       = 0;
     control_type                 = FEEDER_CONTROL_STOP;
     angle_initialized            = 0;
     single_shot_target_locked    = 0;
     manual_reverse_target_locked = 0;
-    single_shot_stall_ticks      = 0;
+    state_enter_ms               = 0U;
+    stall_start_ms               = 0U;
+    stall_timer_active           = 0U;
+}
+
+void Class_Feeder_FSM::Enter_Status(uint8_t next_status, uint32_t now_ms)
+{
+    Set_Status(next_status);
+    state_enter_ms = now_ms;
+    stall_timer_active = 0U;
 }
 
 void Class_Feeder_FSM::Update_Accumulated_Angle(float feeder_current_angle)
@@ -36,29 +47,34 @@ float Class_Feeder_FSM::Calculate_Single_Shot_Target() const
     return accumulated_angle + SINGLE_SHOT_ANGLE - single_shot_phase_correction;
 }
 
-bool Class_Feeder_FSM::Is_Single_Shot_Finished(float current_speed)
+bool Class_Feeder_FSM::Is_Single_Shot_Finished(float current_speed, uint32_t now_ms)
 {
     const float single_shot_error = fabs(single_shot_target_angle - accumulated_angle);
 
     if (single_shot_error <= SINGLE_SHOT_FINISH_THRESHOLD &&
         fabs(current_speed) <= SINGLE_SHOT_FINISH_SPEED_RPM)
     {
-        single_shot_stall_ticks = 0;
+        stall_timer_active = 0U;
         return true;
     }
 
     if (single_shot_error > SINGLE_SHOT_FINISH_THRESHOLD &&
         fabs(current_speed) <= SINGLE_SHOT_STALL_SPEED_RPM)
     {
-        if (++single_shot_stall_ticks >= SINGLE_SHOT_STALL_TICKS)
+        if (stall_timer_active == 0U)
         {
-            single_shot_stall_ticks = 0;
+            stall_timer_active = 1U;
+            stall_start_ms = now_ms;
+        }
+        else if (static_cast<uint32_t>(now_ms - stall_start_ms) >= SINGLE_SHOT_STALL_MS)
+        {
+            stall_timer_active = 0U;
             return true;
         }
     }
     else
     {
-        single_shot_stall_ticks = 0;
+        stall_timer_active = 0U;
     }
 
     return false;
@@ -70,9 +86,22 @@ bool Class_Feeder_FSM::Is_Manual_Reverse_Finished(float current_speed) const
            fabs(current_speed) <= SINGLE_SHOT_FINISH_SPEED_RPM;
 }
 
-static void DetermineFeederModeAndTrigger(const Struct_Feeder_Input &input,
-                                          uint8_t &feeder_mode,
-                                          uint8_t &trigger_pressed)
+void Class_Feeder_FSM::Update_Single_Shot_Phase_Correction()
+{
+    const float signed_error = accumulated_angle - single_shot_target_angle;
+    if (fabs(signed_error) <= SINGLE_SHOT_PHASE_CORRECTION_LIMIT)
+    {
+        single_shot_phase_correction = signed_error;
+    }
+    else
+    {
+        single_shot_phase_correction = 0.0f;
+    }
+}
+
+void Class_Feeder_FSM::DetermineFeederModeAndTrigger(const Struct_Feeder_Input &input,
+                                                     uint8_t &feeder_mode,
+                                                     uint8_t &trigger_pressed)
 {
     if (input.s1 < 1 || input.s1 > 3 || input.s2 < 1 || input.s2 > 3)
     {
@@ -92,7 +121,14 @@ static void DetermineFeederModeAndTrigger(const Struct_Feeder_Input &input,
             feeder_mode = FEEDER_MODE_STOP;
         }
 
-        trigger_pressed = input.fire_triggered ? FEEDER_TRIGGER_FORWARD : FEEDER_TRIGGER_NONE;
+        if (input.vision_mode)
+        {
+            trigger_pressed = input.vision_fire ? FEEDER_TRIGGER_FORWARD : FEEDER_TRIGGER_NONE;
+        }
+        else
+        {
+            trigger_pressed = input.fire_triggered ? FEEDER_TRIGGER_FORWARD : FEEDER_TRIGGER_NONE;
+        }
         return;
     }
 
@@ -137,8 +173,6 @@ static void DetermineFeederModeAndTrigger(const Struct_Feeder_Input &input,
         feeder_mode = FEEDER_MODE_STOP;
     }
 
-    static uint8_t fwd_armed = 1;
-    static uint8_t rev_armed = 1;
     trigger_pressed = FEEDER_TRIGGER_NONE;
 
     if (feeder_mode == FEEDER_MODE_CONTINUOUS)
@@ -149,7 +183,10 @@ static void DetermineFeederModeAndTrigger(const Struct_Feeder_Input &input,
     {
         if (fwd_armed && input.scroll_value > 0.95f)
         {
-            trigger_pressed = FEEDER_TRIGGER_FORWARD;
+            if (!input.vision_mode)
+            {
+                trigger_pressed = FEEDER_TRIGGER_FORWARD;
+            }
             fwd_armed = 0;
         }
         if (fabs(input.scroll_value) < 0.20f)
@@ -166,15 +203,24 @@ static void DetermineFeederModeAndTrigger(const Struct_Feeder_Input &input,
         {
             rev_armed = 1;
         }
+
+        if (input.vision_mode &&
+            trigger_pressed == FEEDER_TRIGGER_NONE &&
+            input.vision_fire)
+        {
+            trigger_pressed = FEEDER_TRIGGER_FORWARD;
+        }
     }
 }
 
 void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
                               float   feeder_current_angle,
                               float   current_speed,
-                              float   current_iq)
+                              float   current_iq,
+                              uint32_t now_ms)
 {
     Update_Accumulated_Angle(feeder_current_angle);
+    const uint32_t state_elapsed_ms = static_cast<uint32_t>(now_ms - state_enter_ms);
 
     uint8_t feeder_mode = FEEDER_MODE_STOP;
     uint8_t trigger_pressed = FEEDER_TRIGGER_NONE;
@@ -185,10 +231,10 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
 
     const uint8_t forward_rising_edge =
         (trigger_pressed == FEEDER_TRIGGER_FORWARD) &&
-        (last_trigger_pressed == FEEDER_TRIGGER_NONE);
+        (last_trigger_pressed != FEEDER_TRIGGER_FORWARD);
     const uint8_t reverse_rising_edge =
         (trigger_pressed == FEEDER_TRIGGER_REVERSE) &&
-        (last_trigger_pressed == FEEDER_TRIGGER_NONE);
+        (last_trigger_pressed != FEEDER_TRIGGER_REVERSE);
     last_trigger_pressed = trigger_pressed;
 
     if (current_mode == FEEDER_MODE_SINGLE &&
@@ -208,10 +254,12 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
     {
         control_type  = FEEDER_CONTROL_STOP;
         control_output = 0.0f;
+        single_shot_pending          = 0;
+        manual_reverse_pending       = 0;
         single_shot_target_locked    = 0;
         manual_reverse_target_locked = 0;
         single_shot_phase_correction = 0.0f;
-        Set_Status(FEEDER_STOP);
+        Enter_Status(FEEDER_STOP, now_ms);
     }
     else
     {
@@ -227,7 +275,7 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
             current_trigger_pressed == FEEDER_TRIGGER_FORWARD)
         {
             single_shot_phase_correction = 0.0f;
-            Set_Status(FEEDER_CONTINUOUS_SHOT);
+            Enter_Status(FEEDER_CONTINUOUS_SHOT, now_ms);
         }
         else if (current_mode != FEEDER_MODE_STOP && manual_reverse_pending != 0U)
         {
@@ -235,14 +283,14 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
             single_shot_phase_correction = 0.0f;
             manual_reverse_target_angle = accumulated_angle + MANUAL_REVERSE_ANGLE;
             manual_reverse_target_locked = 1;
-            Set_Status(FEEDER_MANUAL_REVERSE);
+            Enter_Status(FEEDER_MANUAL_REVERSE, now_ms);
         }
         else if (single_shot_pending != 0U && input.single_shot_allowed)
         {
             single_shot_pending = 0;
             single_shot_target_angle = Calculate_Single_Shot_Target();
             single_shot_target_locked = 1;
-            Set_Status(FEEDER_SINGLE_SHOT);
+            Enter_Status(FEEDER_SINGLE_SHOT, now_ms);
         }
         else if (current_mode == FEEDER_MODE_SINGLE &&
                  current_trigger_pressed == FEEDER_TRIGGER_FORWARD &&
@@ -250,7 +298,7 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
         {
             single_shot_target_angle = Calculate_Single_Shot_Target();
             single_shot_target_locked = 1;
-            Set_Status(FEEDER_SINGLE_SHOT);
+            Enter_Status(FEEDER_SINGLE_SHOT, now_ms);
         }
         break;
 
@@ -263,10 +311,10 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
         control_type  = FEEDER_CONTROL_ANGLE;
         control_output = single_shot_target_angle;
 
-        if (Is_Single_Shot_Finished(current_speed) ||
-            Status[FEEDER_SINGLE_SHOT].Count_Time >= SINGLE_SHOT_TIMEOUT_COUNT)
+        if (Is_Single_Shot_Finished(current_speed, now_ms) ||
+            state_elapsed_ms >= SINGLE_SHOT_TIMEOUT_MS)
         {
-            Set_Status(FEEDER_SINGLE_COOLDOWN);
+            Enter_Status(FEEDER_SINGLE_COOLDOWN, now_ms);
         }
         break;
 
@@ -279,7 +327,7 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
         if (current_mode != FEEDER_MODE_CONTINUOUS ||
             current_trigger_pressed != FEEDER_TRIGGER_FORWARD)
         {
-            Set_Status(FEEDER_STOP);
+            Enter_Status(FEEDER_STOP, now_ms);
         }
         break;
 
@@ -293,9 +341,9 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
         control_output = manual_reverse_target_angle;
 
         if (Is_Manual_Reverse_Finished(current_speed) ||
-            Status[FEEDER_MANUAL_REVERSE].Count_Time >= MANUAL_REVERSE_TIMEOUT_COUNT)
+            state_elapsed_ms >= MANUAL_REVERSE_TIMEOUT_MS)
         {
-            Set_Status(FEEDER_STOP);
+            Enter_Status(FEEDER_STOP, now_ms);
         }
         break;
 
@@ -304,31 +352,26 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
         control_output = single_shot_target_angle;
 
         {
-            const float cooldown_signed_error = accumulated_angle - single_shot_target_angle;
             const float cooldown_error = fabs(single_shot_target_angle - accumulated_angle);
             const float cooldown_speed = fabs(current_speed);
             const uint8_t remote_hold_min_done =
-                (Status[FEEDER_SINGLE_COOLDOWN].Count_Time >= SINGLE_SHOT_REMOTE_HOLD_TICKS);
+                (state_elapsed_ms >= SINGLE_SHOT_REMOTE_HOLD_MS);
             const uint8_t remote_hold_settled =
                 (cooldown_error <= SINGLE_SHOT_SETTLE_THRESHOLD &&
                  cooldown_speed <= SINGLE_SHOT_SETTLE_SPEED_RPM);
             const uint8_t remote_hold_timeout =
-                (Status[FEEDER_SINGLE_COOLDOWN].Count_Time >= SINGLE_SHOT_REMOTE_HOLD_TIMEOUT_TICKS);
+                (state_elapsed_ms >= SINGLE_SHOT_REMOTE_HOLD_TIMEOUT_MS);
 
-            if (Status[FEEDER_SINGLE_COOLDOWN].Count_Time >= SINGLE_SHOT_COOLDOWN_TICKS ||
-                (current_trigger_pressed == FEEDER_TRIGGER_NONE &&
+            const bool allow_settle_exit =
+                (current_trigger_pressed == FEEDER_TRIGGER_NONE) || input.vision_mode;
+
+            if (state_elapsed_ms >= SINGLE_SHOT_COOLDOWN_MS ||
+                (allow_settle_exit &&
                  remote_hold_min_done &&
                  (remote_hold_settled || remote_hold_timeout)))
             {
-                if (fabs(cooldown_signed_error) <= SINGLE_SHOT_PHASE_CORRECTION_LIMIT)
-                {
-                    single_shot_phase_correction = cooldown_signed_error;
-                }
-                else
-                {
-                    single_shot_phase_correction = 0.0f;
-                }
-                Set_Status(FEEDER_STOP);
+                Update_Single_Shot_Phase_Correction();
+                Enter_Status(FEEDER_STOP, now_ms);
             }
         }
         break;
@@ -339,7 +382,7 @@ void Class_Feeder_FSM::Update(const Struct_Feeder_Input &input,
         single_shot_target_locked    = 0;
         manual_reverse_target_locked = 0;
         single_shot_phase_correction = 0.0f;
-        Set_Status(FEEDER_STOP);
+        Enter_Status(FEEDER_STOP, now_ms);
         break;
     }
     }

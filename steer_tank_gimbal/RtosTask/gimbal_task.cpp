@@ -7,13 +7,14 @@
 #include "remote_control_task.hpp"
 #include "../communication_between_boards/input_dispatcher.hpp"
 #include "../communication_between_boards/boards_communication_uart_485.hpp"
+#include "../communication_between_boards/vision_target.hpp"
 #include "../user/core/Alg/fire_control/single_shot_heat_limiter.hpp"
 #include "../user/core/Alg/fire_control/friction_shot_detector.hpp"
 
 const uint8_t feeder_motor_idxs[1] = {1};
 BSP::Motor::Dji::GM3508<1> feeder_motor(0x200, feeder_motor_idxs, 0x200, HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
 
-const uint8_t friction_motor_idxs[3] = {2, 3, 4};
+const uint8_t friction_motor_idxs[3] = {2, 1, 3}; // 左轮 ID2、右轮 ID1、下轮 ID3
 BSP::Motor::Dji::GM3508<3> friction_motor(0x200, friction_motor_idxs, 0x200, HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
 
 using Remote = BSP::REMOTE_CONTROL::RemoteController;
@@ -49,9 +50,10 @@ ALG::PID::PID feeder_angle_pid_speed(2.5f, 0.00f, 0.0f, 5000.0f, 1000.0f, 100.0f
 ALG::PID::PID feeder_stop_pid(0.0f, 0.00f, 0.0f, 20000.0f, 1000.0f, 100.0f);
 
 ALG::PID::PID feeder_speed_pid_speed(1.0f, 0.00f, 0.0f, 5000.0f, 1000.0f, 100.0f);
-ALG::PID::PID left_friction_pid(37.0f, 0.13f, 0.0f, 16384.0f, 1000.0f, 100.0f);
-ALG::PID::PID right_friction_pid(37.0f, 0.13f, 0.0f, 16384.0f, 1000.0f, 100.0f);
-ALG::PID::PID bottom_friction_pid(37.0f, 0.13f, 0.0f, 16384.0f, 1000.0f, 100.0f);
+// 500 Hz (2 ms) 等效积分参数：原 200 Hz 下为 Ki=0.13, integral_limit=1000
+ALG::PID::PID left_friction_pid(37.0f, 0.052f, 0.0f, 16384.0f, 2500.0f, 100.0f);
+ALG::PID::PID right_friction_pid(37.0f, 0.052f, 0.0f, 16384.0f, 2500.0f, 100.0f);
+ALG::PID::PID bottom_friction_pid(37.0f, 0.052f, 0.0f, 16384.0f, 2500.0f, 100.0f);
 
 static constexpr float FRICTION_STOP_DEADBAND_RPM = 80.0f;
 static constexpr float FRICTION_BRAKE_KP = 6.0f;
@@ -76,9 +78,25 @@ extern "C" void gimbal_task(void *argument)
 uint8_t force_stop = 0;
 
  DJI3508_feedback();
-friction_fsm.TIM_Calculate_PeriodElapsedCallback();
-feeder_fsm.TIM_Calculate_PeriodElapsedCallback();
-bool is_keymouse = (input_dispatcher.GetSource() == InputSource::KeyMouse);
+
+RemoteData_t remote_snapshot{};
+bool is_keymouse = false;
+bool friction_on = false;
+bool fire_triggered = false;
+bool keymouse_vision_mode = false;
+bool heat_limit_bypassed = false;
+float scroll_value = 0.0f;
+BSP::Vision::VisionTarget::Snapshot vision_snapshot{};
+taskENTER_CRITICAL();
+remote_snapshot = RemoteData;
+is_keymouse = (input_dispatcher.GetSource() == InputSource::KeyMouse);
+friction_on = input_dispatcher.IsFrictionOn();
+fire_triggered = input_dispatcher.IsFireTriggered();
+keymouse_vision_mode = input_dispatcher.IsVisionMode();
+heat_limit_bypassed = input_dispatcher.IsHeatLimitBypassed();
+scroll_value = remoteController.get_scroll_();
+vision_snapshot = vision_target.GetSnapshot();
+taskEXIT_CRITICAL();
 
 const uint32_t now_tick_ms = HAL_GetTick();
 Gimbal485RefereeData refree;
@@ -90,22 +108,31 @@ single_shot_heat_limiter.UpdateJudgeData(
     refree.heat_limit,
     refree.heat_42mm,
     now_tick_ms);
-const bool heat_limit_bypassed = input_dispatcher.IsHeatLimitBypassed();
+
+const bool remote_online = Gimbal485_RemoteOnline();
+const bool vision_mode =
+    remote_online && !g_watchdog_rearm_required &&
+    (is_keymouse
+         ? keymouse_vision_mode
+         : (remote_snapshot.s1 == Remote::UP && remote_snapshot.s2 == Remote::UP));
+const bool vision_fire = vision_mode && vision_snapshot.IsFireCommand();
 
 Struct_Feeder_Input feeder_input = {};
-feeder_input.s1             = RemoteData.s1;
-feeder_input.s2             = RemoteData.s2;
-feeder_input.friction_on    = input_dispatcher.IsFrictionOn();
-feeder_input.fire_triggered = input_dispatcher.IsFireTriggered();
-feeder_input.scroll_value   = remoteController.get_scroll_();
+feeder_input.s1             = remote_snapshot.s1;
+feeder_input.s2             = remote_snapshot.s2;
+feeder_input.friction_on    = friction_on;
+feeder_input.fire_triggered = fire_triggered;
+feeder_input.vision_mode    = vision_mode;
+feeder_input.vision_fire    = vision_fire;
+feeder_input.scroll_value   = scroll_value;
 feeder_input.is_keymouse    = is_keymouse;
 feeder_input.single_shot_allowed =
     single_shot_heat_limiter.CanStartShot(heat_limit_bypassed);
 
 Struct_Friction_Input friction_input = {};
-friction_input.s1          = RemoteData.s1;
-friction_input.s2          = RemoteData.s2;
-friction_input.friction_on = input_dispatcher.IsFrictionOn();
+friction_input.s1          = remote_snapshot.s1;
+friction_input.s2          = remote_snapshot.s2;
+friction_input.friction_on = friction_on;
 friction_input.is_keymouse = is_keymouse;
 
 if (g_watchdog_rearm_required)
@@ -123,18 +150,18 @@ if (!Gimbal485_RemoteOnline() || g_watchdog_rearm_required)
 }
 else if (!is_keymouse)
 {
-    if ((RemoteData.s1 == Remote::DOWN   && RemoteData.s2 == Remote::DOWN)   ||
-        (RemoteData.s1 == Remote::DOWN   && RemoteData.s2 == Remote::MIDDLE) ||
-        (RemoteData.s1 == Remote::MIDDLE && RemoteData.s2 == Remote::DOWN)   ||
-        (RemoteData.s1 == Remote::MIDDLE && RemoteData.s2 == Remote::UP)     ||
-        (RemoteData.s1 == Remote::MIDDLE && RemoteData.s2 == Remote::MIDDLE))
+    if ((remote_snapshot.s1 == Remote::DOWN   && remote_snapshot.s2 == Remote::DOWN)   ||
+        (remote_snapshot.s1 == Remote::DOWN   && remote_snapshot.s2 == Remote::MIDDLE) ||
+        (remote_snapshot.s1 == Remote::MIDDLE && remote_snapshot.s2 == Remote::DOWN)   ||
+        (remote_snapshot.s1 == Remote::MIDDLE && remote_snapshot.s2 == Remote::UP)     ||
+        (remote_snapshot.s1 == Remote::MIDDLE && remote_snapshot.s2 == Remote::MIDDLE))
     {
         force_stop = 1;
     }
 }
 else
 {
-    if (!input_dispatcher.IsFrictionOn())
+    if (!friction_on)
     {
         force_stop = 1;
     }
@@ -148,7 +175,7 @@ else
     friction_current_speed_right = dji3508_state[2].velocity_rpm;
     friction_current_speed_bottom = dji3508_state[3].velocity_rpm;
 
-feeder_fsm.Update(feeder_input, feeder_current_angle, feeder_speed, feeder_iq);
+feeder_fsm.Update(feeder_input, feeder_current_angle, feeder_speed, feeder_iq, now_tick_ms);
 leijia = feeder_fsm.Get_Accumulated_Angle();
 
     static uint8_t prev_control_type = FEEDER_CONTROL_STOP;
@@ -237,7 +264,8 @@ else
 friction_fsm.Update(friction_input,
                     friction_current_speed_left,
                     friction_current_speed_right,
-                    friction_current_speed_bottom);
+                    friction_current_speed_bottom,
+                    now_tick_ms);
 
 float left_friction_target = friction_fsm.Get_Left_Control_Output();
 float right_friction_target = friction_fsm.Get_Right_Control_Output();
@@ -327,12 +355,12 @@ feeder_motor.setCAN((int16_t)feeder_out, 1);
 feeder_motor.sendCAN();
 
 friction_motor.setCAN((int16_t)left_out, 2);
-friction_motor.setCAN((int16_t)right_out, 3);
-friction_motor.setCAN((int16_t)bottom_out, 4);
+friction_motor.setCAN((int16_t)right_out, 1);
+friction_motor.setCAN((int16_t)bottom_out, 3);
 
 friction_motor.sendCAN();
 Watchdog_RecordHeartbeat(WATCHDOG_TASK_GIMBAL);
-vTaskDelay(5);
+vTaskDelay(2);
     }
 }
 
@@ -346,7 +374,7 @@ void DJI3508_feedback() {
     dji3508_state[0].temperature   = feeder_motor.getTemperature(1);
 
     for (int i = 1; i < 4; i++) {
-        uint8_t slot = static_cast<uint8_t>(i); // 逻辑槽 1..3 对应物理 ID 2..4
+        uint8_t slot = static_cast<uint8_t>(i); // 逻辑槽 1/2/3 对应左 ID2、右 ID1、下 ID3
         dji3508_state[i].multi_angle   = friction_motor.getAddAngleDeg(slot);
         dji3508_state[i].angle_deg     = friction_motor.getAngleDeg(slot);
         dji3508_state[i].angle_rad     = friction_motor.getAngleRad(slot);
@@ -362,7 +390,7 @@ float hz_to_rotor_angle_per_frame(float fire_hz)
     const float slots_per_rotation = 6.0f;
     const float angle_per_slot = 360.0f / slots_per_rotation;
     const float reduction_ratio = 51.0f;
-    const float control_period = 0.005f;
+    const float control_period = 0.002f;
 
     return fire_hz * angle_per_slot * reduction_ratio * control_period;
 }

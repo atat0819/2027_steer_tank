@@ -1,4 +1,4 @@
-"""Encoder-only task wiring: no IMU receive/control/telemetry dependency."""
+"""Pitch encoder snapshot and fallback with HI12 enabled."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -8,20 +8,14 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class EncoderOnlyTest(unittest.TestCase):
-    def test_no_active_imu_or_vision_takeover(self):
+    def test_encoder_fallback_blocks_vision(self):
         task = (ROOT / "RtosTask/can_send_task.cpp").read_text(encoding="utf-8")
-        remote = (ROOT / "RtosTask/remote_control_task.cpp").read_text(encoding="utf-8")
-        for marker in ("imu.", "imu_feedback_fsm", "using_encoder", "feedback_source_changed",
-                       "_imu_pid", "GetPitchAngle()", "GIMBAL_MODE_VISION"):
-            self.assertTrue(marker not in task, f"active dependency remains: {marker}")
-        for marker in ("StartImuReceive", "imu.", "get_uart7()", "SendToVision("):
-            self.assertTrue(marker not in remote, f"IMU or vision TX remains: {marker}")
-        self.assertIn("pitch_input.vision_ready = false;", task)
-        self.assertIn("pitch_input.vision_fresh = false;", task)
+        self.assertIn("pitch_vision_valid = !pitch_using_encoder && pitch_vision_snapshot.valid", task)
+        self.assertIn("pitch_input.vision_ready = pitch_vision_valid;", task)
         self.assertIn("UpdateMotorEnable(pitch_motor, pitch_recovery_fsm, pitch_motor_online", task)
         self.assertIn("pitch_gimbal_fsm.Limit_Torque(pitch_control_output)", task)
 
-    def test_actual_feedback_uses_only_pitch_encoder(self):
+    def test_motor_snapshot_preserves_selected_feedback(self):
         task = (ROOT / "RtosTask/can_send_task.cpp").read_text(encoding="utf-8")
         begin = task.rindex("static void UpdatePitchMotorFeedback()")
         selector = task[begin:task.index("\n}", begin) + 2]
@@ -47,11 +41,13 @@ float pitch_current_angle=0,pitch_current_speed=0;
 SELECTOR
 int main() {
     UpdatePitchMotorFeedback();
-    assert(pitch_current_angle==0.4f && pitch_current_speed==-0.6f);
+    assert(dm4340_state[1].angle_rad==0.4f && dm4340_state[1].velocity_rads==-0.6f);
+    assert(pitch_current_angle==0 && pitch_current_speed==0);
     assert(dm4340_state[0].angle_rad==0 && dm4340_state[1].torque_nm==2.0f);
     pitch_motor.angle=0.8f; pitch_motor.speed=1.2f;
     UpdatePitchMotorFeedback();
-    assert(pitch_current_angle==0.8f && pitch_current_speed==1.2f);
+    assert(dm4340_state[1].angle_rad==0.8f && dm4340_state[1].velocity_rads==1.2f);
+    assert(pitch_current_angle==0 && pitch_current_speed==0);
 }
 '''.replace("SELECTOR", selector)
         with tempfile.TemporaryDirectory(prefix="pitch_encoder_") as directory:

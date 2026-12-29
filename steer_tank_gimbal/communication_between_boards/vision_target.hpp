@@ -11,6 +11,10 @@ namespace BSP::Vision
 class VisionTarget
 {
 public:
+    static constexpr uint8_t MODE_NONE  = 0U;
+    static constexpr uint8_t MODE_TRACK = 1U;
+    static constexpr uint8_t MODE_FIRE  = 2U;
+
     struct Snapshot
     {
         float yaw_angle = 0.0f;
@@ -22,6 +26,11 @@ public:
         uint8_t mode = 0U;
         bool valid = false;
         bool fresh = false;
+
+        bool IsFireCommand() const
+        {
+            return valid && fresh && mode == MODE_FIRE;
+        }
     };
 
     VisionTarget();

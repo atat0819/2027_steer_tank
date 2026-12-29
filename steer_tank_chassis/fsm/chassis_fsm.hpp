@@ -34,7 +34,7 @@ namespace ChassisConfig
     constexpr float DEG_TO_RAD = 3.14159265358979323846f / 180.0f; // 角度（°）转弧度的乘数。
     // 轮子朝车体正前方时的 6020 原始编码器角度，rad（逻辑轮序：左前ID1、右前ID2、右后ID3、左后ID4）。
     constexpr float steer_zero_rad[4] = {
-        251.455078f * DEG_TO_RAD, // 左前 (ID 1)
+        134.868164f * DEG_TO_RAD, // 左前 (ID 1)
         226.977539f * DEG_TO_RAD, // 右前 (ID 2)
         132.099609f * DEG_TO_RAD, // 右后 (ID 3)
         278.305664f * DEG_TO_RAD  // 左后 (ID 4)

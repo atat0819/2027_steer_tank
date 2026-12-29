@@ -14,12 +14,12 @@ constexpr float M2006_CV_MOTOR_DIRECTION[2] = {-1.0f, 1.0f}; // C/V 组两个电
 constexpr float M2006_FG_SPEED_RPM = 40.0f; // F/G 组同步纠偏前的输出轴基础转速（rpm）。
 constexpr float M2006_FG_MOTOR_DIRECTION[2] = {-1.0f, 1.0f}; // F/G 组两个电机的方向系数，按 F 时采用该符号，按 G 时取反。
 // 三组独立整定，单位 rpm/输出轴角度(deg)；填 0 可关闭对应组纠偏。
-constexpr float M3508_SYNC_KP = 5.0f; // Z/X 组每超出死区 1° 对应的转速修正量（rpm）。
-constexpr float M2006_CV_SYNC_KP = 4.0f; // C/V 组每超出死区 1° 对应的转速修正量（rpm）。
-constexpr float M2006_FG_SYNC_KP = 2.0f; // F/G 组每超出死区 1° 对应的转速修正量（rpm）。
+constexpr float M3508_SYNC_KP = 7.0f; // Z/X 组每超出死区 1° 对应的转速修正量（rpm）。
+constexpr float M2006_CV_SYNC_KP = 8.0f; // C/V 组每超出死区 1° 对应的转速修正量（rpm）。
+constexpr float M2006_FG_SYNC_KP = 7.0f; // F/G 组每超出死区 1° 对应的转速修正量（rpm）。
 // 只纠正超出死区的角差；最大修正量为本组基础速度的 20%，不会反转。
-constexpr float SYNC_DEADZONE_DEG = 10.0f; // 两侧输出轴行程角差的死区（°），仅超出部分参与纠偏。
-constexpr float SYNC_MAX_SPEED_RATIO = 0.2f; // 单侧修正转速上限占基础转速的比例，0.2 表示 20%。
+constexpr float SYNC_DEADZONE_DEG = 3.0f; // 两侧输出轴行程角差的死区（°），仅超出部分参与纠偏。
+constexpr float SYNC_MAX_SPEED_RATIO = 0.25f; // 单侧修正转速上限占基础转速的比例，0.2 表示 20%。
 }
 
 // 由底盘任务发布，龙门架任务复制后使用；tick 为发布时的毫秒时间。

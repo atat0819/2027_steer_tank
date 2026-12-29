@@ -21,7 +21,7 @@ public:
     // Stop 无有效目标；Mouse 鼠标控制；Center 向中位回归。
     enum class Mode : uint8_t { Stop, Mouse, Center };
     // 回中目标推进速度，同时也是任务中回中目标速度的限幅，单位 rad/s。
-    static constexpr float CENTER_SPEED_RAD_S = 15.0f * (3.14159265358979323846f / 180.0f);
+    static constexpr float CENTER_SPEED_RAD_S = 30.0f * (3.14159265358979323846f / 180.0f);
 
     // 清除状态和目标角；实际发帧由调用任务负责。
     void Reset();
@@ -38,22 +38,30 @@ public:
 
 private:
     static constexpr float kDegToRad = 0.017453292519943295f; // 角度转弧度系数。
-    static constexpr float kLimitMarginDeg = 0.5f;             // 目标软限位距离各端点的余量(deg)。
-    static constexpr float kCenterAngleRad = BoardLink::kYawForwardDeg * kDegToRad;    // 正前方目标角，当前 24°。
+    static constexpr float kLimitMarginDeg = 1.0f;
+    static constexpr float kCenterDeg = -35.21f; // 机械回中角，独立于视觉零点。
+    static constexpr float kCenterAngleRad = kCenterDeg * kDegToRad;
+    static constexpr float kLockPitchDeg = -80.87f;
+    static constexpr float kFullPitchDeg = -85.2f;
+    static constexpr float kDirectionDeadbandDeg = 0.1f; // 过渡区反向判定，避免编码器抖动切换模式。
     static constexpr float kMouseRadPerCount = 0.025f * kDegToRad; // 鼠标 X 每计数改变的目标角(rad)。
     static constexpr float kMaxTorqueNm = 27.0f;     // 经过 Limit_Torque 后的力矩幅值上限(N·m)。
 
-    // 未标定占位值！按 Pitch 编码器角升序填写机械端点，不含 0.5° 余量。
+    // 按 Pitch 原始编码器角升序排列的实测机械端点，单位 °，未扣余量。
     struct LimitPoint { float pitch_deg, left_deg, right_deg; };
     static constexpr LimitPoint kLimits[] = {
-        {35.0f, 21.0f, 27.0f},
-        {45.0f, 20.0f, 28.0f},
-        {50.0f, 20.5f, 27.75f},
-        {65.0f, 19.0f, 29.0f},
+        {-97.45f, -49.8f, -21.3f},
+        {-93.1f, -48.62f, -20.94f},
+        {kFullPitchDeg, -43.5f, -25.7f},
+        {kLockPitchDeg, -39.0f, -32.5f},
+        {-72.0f, -35.67f, -33.62f},
+        {-63.0f, -36.17f, -34.75f},
     };
     void Update_Limits(float pitch_deg);
     float min_angle_rad_ = 0.0f;
     float max_angle_rad_ = 0.0f;
+    float pitch_extreme_deg_ = 0.0f;
+    bool force_center_ = false;
 
     Mode mode_ = Mode::Stop;       // 当前控制状态。
     float target_angle_ = 0.0f;   // 当前目标编码器角(rad)。

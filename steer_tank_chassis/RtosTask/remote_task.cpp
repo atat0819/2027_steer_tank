@@ -29,7 +29,7 @@ float a = 0;
 uint8_t imu_rx_buffer[256];
 static uint8_t uart3_rx_buffer[64];
 static HAL::UART::Data uart3_rx_data{uart3_rx_buffer, sizeof(uart3_rx_buffer)};
-
+ 
 BSP::REMOTE_CONTROL::RemoteController remoteController(100);
 volatile uint16_t local_remote_keyboard = 0U;
 volatile int16_t local_remote_mouse_x = 0;

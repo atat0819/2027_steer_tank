@@ -58,11 +58,24 @@ int main() {
                            input=code, text=True, check=True)
             subprocess.run([exe], check=True)
 
+    def test_bmi088_disabled(self):
+        tasks = (ROOT / "Core/Src/freertos.c").read_text(encoding="utf-8-sig")
+        self.assertNotRegex(tasks, r"(?m)^\s*xTaskCreate\(imu_task,")
+        config = (ROOT / "user/core/BMI088/bmi088_config.h").read_text(encoding="utf-8-sig")
+        self.assertIn("#define BMI088_HEATER_DEFAULT_ENABLE 0", config)
+        self.assertIn("g_bmi088_heater_enable != 0U && HAL_TIM_PWM_Start(&htim3, TIM_CHANNEL_4)", TASK)
+        ioc = (ROOT / "tank_gimbal.ioc").read_text()
+        for pin in ("PE10", "PE12"):
+            self.assertIn(f"{pin}.Signal=GPIO_Input", ioc)
+        for name, irq in (("gpio", "EXTI15_10"), ("spi", "SPI2"),
+                          ("dma", "DMA2_Stream3"), ("dma", "DMA2_Stream4")):
+            source = (ROOT / f"Core/Src/{name}.c").read_text(encoding="utf-8-sig")
+            self.assertNotRegex(source, rf"(?m)^\s*HAL_NVIC_EnableIRQ\({irq}_IRQn\)")
+            self.assertNotIn(f"NVIC.{irq}_IRQn=true", ioc)
+
     def test_interrupt_priorities(self):
         ioc = (ROOT / "tank_gimbal.ioc").read_text()
         for name, irqs, priority in (
-            ("gpio", ["EXTI15_10"], 6), ("spi", ["SPI2"], 6),
-            ("dma", ["DMA2_Stream3", "DMA2_Stream4"], 6),
             ("fdcan", [f"FDCAN{bus}_IT{i}" for bus in (1, 2, 3) for i in (0, 1)], 5),
         ):
             source = (ROOT / f"Core/Src/{name}.c").read_text(encoding="utf-8-sig")

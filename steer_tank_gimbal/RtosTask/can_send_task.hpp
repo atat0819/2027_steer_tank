@@ -26,6 +26,9 @@ extern DM4340_State_t dm4340_state[2]; // 0=Yaw ID7，1=Pitch ID8
 
 extern RemoteData_t RemoteData;
 extern volatile uint8_t gimbal_remote_offline;
+extern volatile uint8_t g_pitch_id_enable;
+
+void PitchId_HandleUsbRx(const uint8_t *buf, uint32_t len);
 
 #endif
 
@@ -38,8 +41,24 @@ extern float pitch_target_speed ; // 来自pid计算的目标速度
 
 
 void vofa_sendN(const float *data, uint8_t count);
-// USB JustFloat 四通道：时间(s)、x1、x2、x3；后三项的含义和单位由调用方指定。
-void vofa_send_usb_sample(float time_s, float x1, float x2, float x3);
+// USB JustFloat 四通道，按参数顺序发送。
+void vofa_send_usb_sample(float x0, float x1, float x2, float x3);
+// USB JustFloat 15 通道 Pitch 参数辨识采样，按 CH0–14 顺序发送。
+void vofa_send_pitch_id_sample(float timestamp_s,
+                               float current_angle,
+                               float current_speed,
+                               float cmd_torque_nm,
+                               float fb_torque_nm,
+                               float encoder_angle_rad,
+                               float encoder_speed_rads,
+                               float imu_angle_rad,
+                               float imu_speed_rads,
+                               float target_angle_rad,
+                               float target_speed_rads,
+                               bool imu_online,
+                               bool using_encoder,
+                               bool motor_enabled,
+                               uint8_t id_state);
 void vofa_send(float x1, float x2, float x3, float x4, float x5, float x6);
 
 

@@ -11,7 +11,7 @@ class WatchdogTaskTest(unittest.TestCase):
     def test_heartbeat_is_reported_after_each_task_cycle(self):
         cases = (
             ("can_send_task.cpp", "WATCHDOG_TASK_CAN_SEND", "vTaskDelay(1); // 相对延时"),
-            ("gimbal_task.cpp", "WATCHDOG_TASK_GIMBAL", "vTaskDelay(5);"),
+            ("gimbal_task.cpp", "WATCHDOG_TASK_GIMBAL", "vTaskDelay(2);"),
             ("remote_control_task.cpp", "WATCHDOG_TASK_REMOTE", "vTaskDelay(2);"),
         )
         for filename, task_id, delay in cases:

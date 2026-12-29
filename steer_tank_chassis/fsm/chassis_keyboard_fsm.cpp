@@ -190,12 +190,13 @@ void ChassisKeyboardFSM::UpdateCommand()
     command_.vy = lateral;
     command_.shift_pressed = (stable_key_mask_ & KEY_SHIFT) != 0U;
     command_.follow_enabled = false; // 保留输出结构兼容，Z 不再产生动作。
-    // 按下需要稳定去抖；松开或两键同时按下立即撤销伸缩命令。
-    auto update_hold_pair = [this](KeyMask fwd_key, KeyMask rev_key, bool& fwd_out, bool& rev_out) {
+    // Shift 和方向键均需去抖，松开任一键或同组冲突立即撤销命令。
+    const bool shift_held = command_.shift_pressed && (last_raw_key_mask_ & KEY_SHIFT) != 0U;
+    auto update_hold_pair = [this, shift_held](KeyMask fwd_key, KeyMask rev_key, bool& fwd_out, bool& rev_out) {
         const bool raw_fwd = (last_raw_key_mask_ & fwd_key) != 0U;
         const bool raw_rev = (last_raw_key_mask_ & rev_key) != 0U;
-        fwd_out = raw_fwd && !raw_rev && (stable_key_mask_ & fwd_key) != 0U;
-        rev_out = raw_rev && !raw_fwd && (stable_key_mask_ & rev_key) != 0U;
+        fwd_out = shift_held && raw_fwd && !raw_rev && (stable_key_mask_ & fwd_key) != 0U;
+        rev_out = shift_held && raw_rev && !raw_fwd && (stable_key_mask_ & rev_key) != 0U;
     };
     update_hold_pair(KEY_Z, KEY_X, command_.gantry_forward, command_.gantry_reverse);
     update_hold_pair(KEY_C, KEY_V, command_.gantry_2006_cv_forward, command_.gantry_2006_cv_reverse);

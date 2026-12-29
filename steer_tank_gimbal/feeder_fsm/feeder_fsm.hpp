@@ -42,6 +42,8 @@ typedef struct Struct_Feeder_Input
     uint8_t  s1, s2;
     bool     friction_on;
     bool     fire_triggered;
+    bool     vision_mode;
+    bool     vision_fire;
     float    scroll_value;
     bool     is_keymouse;
     bool     single_shot_allowed;
@@ -55,7 +57,8 @@ public:
     void Update(const Struct_Feeder_Input &input,
                 float feeder_current_angle,
                 float current_speed,
-                float current_iq);
+                float current_iq,
+                uint32_t now_ms);
 
     float   Get_Control_Output();
     uint8_t Get_Control_Type();
@@ -65,8 +68,13 @@ public:
 
 private:
     void Update_Accumulated_Angle(float feeder_current_angle);
+    void DetermineFeederModeAndTrigger(const Struct_Feeder_Input &input,
+                                       uint8_t &feeder_mode,
+                                       uint8_t &trigger_pressed);
+    void Enter_Status(uint8_t next_status, uint32_t now_ms);
+    void Update_Single_Shot_Phase_Correction();
     float Calculate_Single_Shot_Target() const;
-    bool Is_Single_Shot_Finished(float current_speed);
+    bool Is_Single_Shot_Finished(float current_speed, uint32_t now_ms);
     bool Is_Manual_Reverse_Finished(float current_speed) const;
 
 private:
@@ -83,12 +91,17 @@ private:
     uint8_t current_mode          = FEEDER_MODE_STOP;
     uint8_t current_trigger_pressed = 0;
 
+    uint8_t fwd_armed = 1;
+    uint8_t rev_armed = 1;
+
     uint8_t single_shot_pending   = 0;
     uint8_t manual_reverse_pending = 0;
 
     uint8_t angle_initialized          = 0;
     uint8_t single_shot_target_locked  = 0;
-    uint8_t single_shot_stall_ticks    = 0;
+    uint32_t state_enter_ms            = 0U;
+    uint32_t stall_start_ms            = 0U;
+    uint8_t  stall_timer_active        = 0U;
     uint8_t manual_reverse_target_locked = 0;
 
     static constexpr float SINGLE_SHOT_ANGLE = -(60.0 * 51.0f);
@@ -100,19 +113,19 @@ private:
     static constexpr float SINGLE_SHOT_FINISH_SPEED_RPM = 300.0f;
 
     static constexpr float SINGLE_SHOT_STALL_SPEED_RPM = 50.0f;
-    static constexpr uint8_t SINGLE_SHOT_STALL_TICKS = 10;
+    static constexpr uint32_t SINGLE_SHOT_STALL_MS = 50U;
 
     static constexpr float SINGLE_SHOT_PHASE_CORRECTION_LIMIT = 100.0f;
 
     static constexpr float FORWARD_SPEED = (50.0f * 10.0f);
 
-    static constexpr uint32_t SINGLE_SHOT_TIMEOUT_COUNT   = 200;
-    static constexpr uint32_t MANUAL_REVERSE_TIMEOUT_COUNT = 200;
+    static constexpr uint32_t SINGLE_SHOT_TIMEOUT_MS = 1000U;
+    static constexpr uint32_t MANUAL_REVERSE_TIMEOUT_MS = 1000U;
 
-    static constexpr uint32_t SINGLE_SHOT_COOLDOWN_TICKS = 1000;
+    static constexpr uint32_t SINGLE_SHOT_COOLDOWN_MS = 5000U;
 
-    static constexpr uint32_t SINGLE_SHOT_REMOTE_HOLD_TICKS = 30;
-    static constexpr uint32_t SINGLE_SHOT_REMOTE_HOLD_TIMEOUT_TICKS = 60;
+    static constexpr uint32_t SINGLE_SHOT_REMOTE_HOLD_MS = 150U;
+    static constexpr uint32_t SINGLE_SHOT_REMOTE_HOLD_TIMEOUT_MS = 300U;
     static constexpr float SINGLE_SHOT_SETTLE_THRESHOLD = 50.0f;
     static constexpr float SINGLE_SHOT_SETTLE_SPEED_RPM = 40.0f;
 };
