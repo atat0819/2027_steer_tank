@@ -138,6 +138,20 @@ int main()
     ExpectSpeed(fg_fsm, -GantryTuning::M2006_FG_SPEED_RPM, GantryTuning::M2006_FG_SPEED_RPM);
     fg_fsm.Update(true, true, true, 0.0f, 0.0f);
     assert(fg_fsm.TargetSpeed(0) == 0.0f && fg_fsm.TargetSpeed(1) == 0.0f);
+    for (float rpm : {GantryTuning::SPEED_RPM, GantryTuning::M2006_CV_SPEED_RPM, GantryTuning::M2006_FG_SPEED_RPM})
+    {
+        GantryFSM pair(rpm, -1.0f, 1.0f);
+        const float fine = rpm * 0.2f;
+        pair.Update(true, false, true, 0, 0, false);
+        ExpectSpeed(pair, -fine, fine);
+        pair.Update(true, false, true, 0, 0, true);
+        ExpectSpeed(pair, -rpm, rpm);
+        pair.Update(false, true, true, 0, 0, false);
+        ExpectSpeed(pair, fine, -fine);
+        pair.Update(true, false, true, -1000, 0, false);
+        const float limit = fine * GantryTuning::SYNC_MAX_SPEED_RATIO;
+        ExpectSpeed(pair, -(fine - limit), fine + limit);
+    }
     TestSyncDirectionAndReference();
     TestSyncDeadbandAndLimits();
     TestIndependentGainsAndReferences();

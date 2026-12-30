@@ -96,9 +96,11 @@ int main() {
 
     gantry_3508_motor.angle[0] += GantryTuning::MOTOR_DIRECTION[0] *
                                  (GantryTuning::SYNC_DEADZONE_DEG + 20.0f);
-    const float lift_correction = GantryTuning::M3508_SYNC_KP * 20.0f;
+    // A 20-degree excess saturates the correction at the fast gear limit.
+    const float lift_correction = GantryTuning::SPEED_RPM * GantryTuning::SYNC_MAX_SPEED_RATIO;
     for (bool forward : {true, false}) {
         command = {forward, !forward, true, now_tick};
+        command.fast = true;
         step();
         const float direction = forward ? 1.0f : -1.0f;
         assert(gantry_fsm.TargetSpeed(0) == GantryTuning::MOTOR_DIRECTION[0] *
@@ -107,13 +109,14 @@ int main() {
                (direction * GantryTuning::SPEED_RPM + lift_correction));
     }
     command = {false, false, true, now_tick};
+    command.fast = true;
     // Feed different skew into CV and FG; the task must route each pair's own angles.
     gantry_2006_motor.angle[0] += GantryTuning::M2006_CV_MOTOR_DIRECTION[0] *
                                  (GantryTuning::SYNC_DEADZONE_DEG + 20.0f);
     gantry_2006_motor.angle[3] += GantryTuning::M2006_FG_MOTOR_DIRECTION[1] *
                                  (GantryTuning::SYNC_DEADZONE_DEG + 20.0f);
-    const float cv_correction = GantryTuning::M2006_CV_SYNC_KP * 20.0f;
-    const float fg_correction = GantryTuning::M2006_FG_SYNC_KP * 20.0f;
+    const float cv_correction = GantryTuning::M2006_CV_SPEED_RPM * GantryTuning::SYNC_MAX_SPEED_RATIO;
+    const float fg_correction = GantryTuning::M2006_FG_SPEED_RPM * GantryTuning::SYNC_MAX_SPEED_RATIO;
     for (bool forward : {true, false}) {
         command.m2006_cv_forward = command.m2006_fg_forward = forward;
         command.m2006_cv_reverse = command.m2006_fg_reverse = !forward;

@@ -22,7 +22,7 @@ void test_motion_and_input_loss()
 }
 }
 
-void test_gantry_requires_shift()
+void test_gantry_speed_selection()
 {
     using Keys = ChassisKeyboardFSM;
     const uint16_t directions[] = {Keys::KEY_Z, Keys::KEY_X, Keys::KEY_C, Keys::KEY_V, Keys::KEY_F, Keys::KEY_G};
@@ -37,12 +37,14 @@ void test_gantry_requires_shift()
         };
         fsm.Update(key, true, true, 21U);
         fsm.Update(key, true, true, 41U);
-        assert(!moving());
+        assert(moving() && !fsm.GetCommand().gantry_fast);
         fsm.Update(key | Keys::KEY_SHIFT, true, true, 42U);
-        assert(!moving());
+        assert(moving() && !fsm.GetCommand().gantry_fast);
         fsm.Update(key | Keys::KEY_SHIFT, true, true, 62U);
-        assert(moving());
+        assert(moving() && fsm.GetCommand().gantry_fast);
         fsm.Update(key, true, true, 63U);
+        assert(moving() && !fsm.GetCommand().gantry_fast);
+        fsm.Update(0U, true, true, 64U);
         assert(!moving());
     }
 }
@@ -107,7 +109,7 @@ void test_gantry_2006_hold_keys_stop_on_release_or_conflict()
 
 int main()
 {
-    test_gantry_requires_shift();
+    test_gantry_speed_selection();
     test_gantry_hold_keys_stop_on_release_or_conflict();
     test_gantry_2006_hold_keys_stop_on_release_or_conflict();
     test_motion_and_input_loss();

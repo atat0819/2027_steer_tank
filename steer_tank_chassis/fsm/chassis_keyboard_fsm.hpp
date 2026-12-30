@@ -10,6 +10,7 @@ struct KeyboardMotionCommand
     bool shift_pressed;
     bool follow_enabled; // 兼容保留，Z 停用后恒为 false
     bool valid;
+    bool gantry_fast;
     bool gantry_forward;
     bool gantry_reverse;
     bool gantry_2006_cv_forward;

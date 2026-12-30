@@ -58,6 +58,7 @@ void UpdateGantry2006Pair(GantryFSM& fsm,
                           uint8_t first_channel,
                           bool forward_cmd,
                           bool reverse_cmd,
+                          bool fast,
                           bool control_allowed)
 {
     const auto previous_state = fsm.GetState();
@@ -65,7 +66,7 @@ void UpdateGantry2006Pair(GantryFSM& fsm,
     const float angle0_deg = gantry_2006_motor.getAddAngleDeg(first_channel);
     const float angle1_deg = gantry_2006_motor.getAddAngleDeg(first_channel + 1);
     taskEXIT_CRITICAL();
-    fsm.Update(forward_cmd, reverse_cmd, control_allowed, angle0_deg, angle1_deg);
+    fsm.Update(forward_cmd, reverse_cmd, control_allowed, angle0_deg, angle1_deg, fast);
     for (uint8_t i = 0; i < 2; ++i)
     {
         const uint8_t channel = static_cast<uint8_t>(first_channel + i);
@@ -115,7 +116,7 @@ extern "C" void gantry_task(void *argument)
         const float angle0_deg = gantry_3508_motor.getAddAngleDeg(1);
         const float angle1_deg = gantry_3508_motor.getAddAngleDeg(2);
         taskEXIT_CRITICAL();
-        gantry_fsm.Update(command.forward, command.reverse, control_allowed, angle0_deg, angle1_deg);
+        gantry_fsm.Update(command.forward, command.reverse, control_allowed, angle0_deg, angle1_deg, command.fast);
         for (uint8_t i = 0; i < 2; ++i)
         {
             float output = 0.0f;
@@ -142,10 +143,10 @@ extern "C" void gantry_task(void *argument)
             online_2006[i] = gantry_2006_motor.isConnected(i + 1, i + 1);
         }
         UpdateGantry2006Pair(gantry_2006_cv_fsm, speed_pid_2006_cv, 1,
-                             command.m2006_cv_forward, command.m2006_cv_reverse,
+                             command.m2006_cv_forward, command.m2006_cv_reverse, command.fast,
                              base_allowed && online_2006[0] && online_2006[1]);
         UpdateGantry2006Pair(gantry_2006_fg_fsm, speed_pid_2006_fg, 3,
-                             command.m2006_fg_forward, command.m2006_fg_reverse,
+                             command.m2006_fg_forward, command.m2006_fg_reverse, command.fast,
                              base_allowed && online_2006[2] && online_2006[3]);
         gantry_2006_motor.sendCAN();
 

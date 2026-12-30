@@ -207,8 +207,8 @@ extern "C" void remote_control_task(void *argument)
             feeder_motor.sendCAN();
 
             friction_motor.setCAN(0, 2);
-            friction_motor.setCAN(0, 1);
             friction_motor.setCAN(0, 3);
+            friction_motor.setCAN(0, 4);
             friction_motor.sendCAN();
         }
 

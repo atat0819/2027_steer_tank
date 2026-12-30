@@ -1,4 +1,4 @@
-"""Exercise the actual DJI driver and task fragments with left/right/bottom IDs 2/1/3."""
+"""Exercise the actual DJI driver and task fragments with left/right/bottom IDs 2/3/4."""
 from pathlib import Path
 import re
 import subprocess
@@ -58,7 +58,7 @@ int main() {
     auto &can2=get_fdcan_bus_instance().get_device(FdcanDeviceId::HAL_Fdcan2);
     auto &can3=get_fdcan_bus_instance().get_device(FdcanDeviceId::HAL_Fdcan3);
     Frame f{}; f.dlc=8;
-    for (int id=1; id<=3; ++id) {
+    for (int id=2; id<=4; ++id) {
         f.id=0x200+id;
         const int16_t speed=-1000*id;
         f.data[0]=id; f.data[1]=0;
@@ -67,19 +67,22 @@ int main() {
         receive(f);
     }
     assert(friction_motor.isConnected(1,2));
-    assert(friction_motor.isConnected(2,1));
-    assert(friction_motor.isConnected(3,3));
+    assert(friction_motor.isConnected(2,3));
+    assert(friction_motor.isConnected(3,4));
     DJI3508_feedback();
     assert(dji3508_state[1].velocity_rpm==-2000);
-    assert(dji3508_state[2].velocity_rpm==-1000);
-    assert(dji3508_state[3].velocity_rpm==-3000);
+    assert(dji3508_state[2].velocity_rpm==-3000);
+    assert(dji3508_state[3].velocity_rpm==-4000);
     assert(dji3508_state[1].temperature==22);
-    assert(dji3508_state[2].temperature==21);
-    assert(dji3508_state[3].temperature==23);
-    f.id=0x204; f.data[2]=0; f.data[3]=0; receive(f);
-    assert(friction_motor.getVelocityRpm(3)==-3000);
+    assert(dji3508_state[2].temperature==23);
+    assert(dji3508_state[3].temperature==24);
+    f.id=0x201; f.data[2]=0; f.data[3]=0; receive(f);
+    f.id=0x205; f.data[2]=0; f.data[3]=0; receive(f);
+    assert(friction_motor.getVelocityRpm(1)==-2000);
+    assert(friction_motor.getVelocityRpm(2)==-3000);
+    assert(friction_motor.getVelocityRpm(3)==-4000);
     drive();
-    const uint8_t expected[8]={0,111,0xff,0x22,1,0x4d,0,0};
+    const uint8_t expected[8]={0,0,0xff,0x22,0,111,1,0x4d};
     assert(can2.count==1 && can2.last.id==0x200 && can2.last.dlc==8);
     assert(std::memcmp(can2.last.data,expected,8)==0);
     assert(can3.count==1 && can3.last.data[0]==1 && can3.last.data[1]==0xbc);
@@ -95,4 +98,4 @@ with tempfile.TemporaryDirectory(prefix="friction_mapping_") as directory:
     source.write_text(program, encoding="utf-8")
     subprocess.run(["g++", "-std=c++17", source.as_posix(), "-o", exe.as_posix()], check=True)
     subprocess.run([str(exe)], check=True)
-print("PASS: CAN2 IDs 2/1/3 feedback, command bytes and offline zeroing; CAN3 feeder stays independent")
+print("PASS: CAN2 IDs 2/3/4 feedback, command bytes and offline zeroing; CAN3 feeder stays independent")

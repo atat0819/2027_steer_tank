@@ -4,8 +4,8 @@
 using Remote = BSP::REMOTE_CONTROL::RemoteController;
 
 float left_friction_direction = 1.0f;   // 左轮 ID2，+1 正转，-1 反转
-float right_friction_direction = 1.0f;  // 右轮 ID1，+1 正转，-1 反转
-float bottom_friction_direction = -1.0f; // 下轮 ID3，+1 正转，-1 反转
+float right_friction_direction = 1.0f;  // 右轮 ID3，+1 正转，-1 反转
+float bottom_friction_direction = -1.0f; // 下轮 ID4，+1 正转，-1 反转
 
 void Class_Friction_FSM::Init()
 {

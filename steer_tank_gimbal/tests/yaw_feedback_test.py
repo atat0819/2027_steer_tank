@@ -15,7 +15,7 @@ assert re.search(r'J4340<1>\s+pitch_motor\s*\(\s*0\s*,\s*\{0x18\}\s*,\s*\{0x08\}
 assert re.search(r'GM3508<1>\s+feeder_motor\s*\(\s*0x200\s*,\s*feeder_motor_idxs\s*,\s*0x200\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3', gimbal)
 assert re.search(r'GM3508<3>\s+friction_motor\s*\(\s*0x200\s*,\s*friction_motor_idxs\s*,\s*0x200\s*,\s*HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2', gimbal)
 assert 'feeder_motor.setCAN(0, 1);' in remote_task and 'feeder_motor.sendCAN();' in remote_task
-assert all(f'friction_motor.setCAN(0, {idx});' in remote_task for idx in (2, 1, 3))
+assert all(f'friction_motor.setCAN(0, {idx});' in remote_task for idx in (2, 3, 4))
 assert 'extern DM4340_State_t dm4340_state[2]' in header
 assert 'pitch_current_angle = dm4340_state[1].angle_rad;' in task
 assert 'pitch_current_speed = dm4340_state[1].velocity_rads;' in task
@@ -173,11 +173,11 @@ int main() {
  f.is_remote_frame=false; f.id=0x18; receive_fdcan3(f); assert(pitch_motor.count==0);
  receive_fdcan1(f); assert(pitch_motor.count==0);
  f.data[0]=0x18; receive_fdcan1(f); assert(pitch_motor.count==1 && pitch_drive_status==1 && yaw_motor.count==1);
- f.id=0x201; receive_fdcan2(f); assert(friction_motor.count==1);
+ f.id=0x201; receive_fdcan2(f); assert(friction_motor.count==0);
  receive_fdcan3(f); assert(feeder_motor.count==1 && yaw_motor.count==1);
  f.id=0x202; receive_fdcan3(f); assert(feeder_motor.count==1);
- receive_fdcan2(f); assert(friction_motor.count==2);
- f.id=0x203; receive_fdcan2(f); assert(friction_motor.count==3);
+ receive_fdcan2(f); assert(friction_motor.count==1);
+ f.id=0x203; receive_fdcan2(f); assert(friction_motor.count==2);
  f.id=0x204; receive_fdcan2(f); assert(friction_motor.count==3);
  f.id=0x205; receive_fdcan2(f); assert(friction_motor.count==3);
 

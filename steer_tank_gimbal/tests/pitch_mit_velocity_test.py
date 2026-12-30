@@ -89,6 +89,9 @@ void init(unsigned status,bool mouse=false,float angle=-1.45f,bool use_encoder=t
     dm4340_state[1].torque_nm=0.0f;
     pitch_gimbal_fsm.Update_Angle_Limit(dm4340_state[1].angle_rad,angle);
     ResetPitchAnglePids();
+    YawAutoLqrEso_Reset(&pitch_angle_lqi,angle,0.0f);
+    pitch_angle_lqi_output={};
+    pitch_angle_lqi_mit_kd=0.0f;
     YawAutoLqrEso_Reset(&pitch_vision_lqr,angle,0.0f);
     pitch_vision_lqr_output={};
     pitch_vision_vel_ref=0.0f; pitch_vision_acc_ref=0.0f;
@@ -177,11 +180,19 @@ int main() {
     step(true,2);
     assert(pitch_motor.kd==PITCH_REMOTE_ANGLE_ENCODER_MIT_KD && pitch_motor.ff==2);
 
-    // Normal mode with HI12 angle feedback (pitch_using_encoder=false) still uses outer PID + DM internal MIT.
+    // Normal angle mode with HI12 feedback runs pure-torque LQI (k_theta=110, k_omega=5.0, k_i=60).
     init(GIMBAL_STATUS_ANGLE,false,0.0f,false,-84.0f*DEG_TO_RAD);
+    pitch_angle_lqi_cfg.torque_slew_enable=0U;
     pitch_error=0.01f; pitch_current_speed=0.1f; step(true,1.0f);
-    assert(pitch_motor.kd==PITCH_REMOTE_ANGLE_HI12_MIT_KD && near(pitch_motor.velocity,0.32015f));
-    assert(pitch_motor.ff==1.0f && pitch_vision_lqr.feedback_ready==0);
+    assert(pitch_motor.kd==0 && pitch_motor.velocity==0 && near(pitch_motor.ff,1.0f));
+    assert(pitch_angle_lqi.feedback_ready==1 && pitch_vision_lqr.feedback_ready==0);
+    step(true,1.0f);
+    const float expected_lqi = 110.0f*0.01f + 5.0f*(0.0f-0.1f) + 60.0f*(0.01f*0.001f) + 1.0f;
+    assert(pitch_motor.kd==0 && pitch_motor.velocity==0 && near(pitch_motor.ff,expected_lqi));
+    pitch_angle_lqi_mit_kd=0.4f;
+    step(true,1.0f);
+    assert(pitch_motor.kd==0.4f && pitch_motor.velocity==0.0f);
+    pitch_angle_lqi_mit_kd=0.0f;
 
     init(GIMBAL_STATUS_SPEED,false,0.0f,false,-84.0f*DEG_TO_RAD);
     input.s1=Remote::MIDDLE; input.s2=Remote::DOWN; input.joystick_speed=-0.5f;
@@ -233,7 +244,7 @@ int main() {
     pitch_error=0.01f; pitch_current_speed=0.0f; step();
     assert(pitch_motor.kd==PITCH_REMOTE_ANGLE_ENCODER_MIT_KD && near(pitch_motor.velocity,0.1f));
 
-    // KeyMouse RMB held enters GIMBAL_STATUS_VISION + YawAutoLqrEso; releasing RMB exits to DM MIT.
+    // KeyMouse RMB held enters GIMBAL_STATUS_VISION + pitch_vision_lqr; releasing RMB returns to angle LQI.
     init(GIMBAL_STATUS_ANGLE,true,0.0f,false,-84.0f*DEG_TO_RAD);
     Struct_Gimbal_Input km={};
     km.s1=Remote::MIDDLE; km.s2=Remote::MIDDLE; km.is_keymouse=true;
@@ -241,7 +252,8 @@ int main() {
     pitch_gimbal_fsm.Update(km,0.0f);
     assert(pitch_gimbal_fsm.Get_Now_Status_Serial()==GIMBAL_STATUS_ANGLE);
     pitch_error=0.01f; step();
-    assert(pitch_motor.kd==PITCH_KEYMOUSE_HI12_MIT_KD);
+    assert(pitch_motor.kd==0 && pitch_motor.velocity==0);
+    assert(pitch_angle_lqi.feedback_ready==1 && pitch_vision_lqr.feedback_ready==0);
 
     km.mouse_right_held=true;
     pitch_gimbal_fsm.Update(km,0.0f);
@@ -249,6 +261,7 @@ int main() {
     assert(pitch_gimbal_fsm.Get_Now_Status_Serial()==GIMBAL_STATUS_VISION);
     pitch_vision_lqr_cfg.torque_slew_enable=0U;
     step();
+    assert(pitch_angle_lqi.feedback_ready==0);
     pitch_error=0.01f; pitch_current_speed=0.0f; step();
     assert(pitch_motor.kd==0 && pitch_motor.velocity==0 && near(pitch_motor.ff,0.35f));
 
@@ -256,7 +269,7 @@ int main() {
     pitch_gimbal_fsm.Update(km,0.0f);
     assert(pitch_gimbal_fsm.Get_Now_Status_Serial()==GIMBAL_STATUS_ANGLE);
     pitch_error=0.01f; step();
-    assert(pitch_motor.kd==PITCH_KEYMOUSE_HI12_MIT_KD && pitch_vision_lqr.feedback_ready==0);
+    assert(pitch_motor.kd==0 && pitch_angle_lqi.feedback_ready==1 && pitch_vision_lqr.feedback_ready==0);
 }
 '''.replace("CONSTANTS", constants).replace("PIDS", pids).replace("LQR_CFG", lqr_cfg).replace("BLOCK", block)
         harness = harness.replace("MOUSE_MAPPING", mouse_mapping).replace("MOUSE_SCALE", mouse_scale)

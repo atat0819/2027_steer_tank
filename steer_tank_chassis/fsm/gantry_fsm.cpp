@@ -1,7 +1,7 @@
 #include "gantry_fsm.hpp"
 #include <algorithm>
 
-void GantryFSM::Update(bool z, bool x, bool enabled, float angle0_deg, float angle1_deg)
+void GantryFSM::Update(bool z, bool x, bool enabled, float angle0_deg, float angle1_deg, bool fast)
 {
     state_ = State::Stop;
     sync_correction_rpm_ = 0.0f;
@@ -13,6 +13,7 @@ void GantryFSM::Update(bool z, bool x, bool enabled, float angle0_deg, float ang
         sync_origin_recorded_ = true;
     }
     if (z == x) return;
+    speed_rpm_ = fast ? fast_speed_rpm_ : fast_speed_rpm_ * GantryTuning::FINE_SPEED_RATIO;
     state_ = z ? State::Forward : State::Reverse;
 
     // 始终在同一个机械正方向下比较位移，换向时不改变角差的符号定义。

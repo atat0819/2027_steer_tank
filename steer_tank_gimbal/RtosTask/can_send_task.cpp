@@ -93,7 +93,7 @@ constexpr float PITCH_REMOTE_SPEED_MIT_KD = 1.3f; // 遥控器单速度环
 Alg::Feedforward::Gravity pitch_gravity_ff(
     0.0f, 0.0f);
 // 20 节点重力+双弹簧静态负载前馈缩放系数（按枪管 HI12 角查表，1.0 = 全额生效，LiveWatch 置 0.0 可临时关闭）。
-volatile float g_pitch_static_load_ff_scale = 1.0f;
+volatile float g_pitch_static_load_ff_scale = 0.0f;
 /********************************************************************************** */
 
 ALG::PID::PID yaw_center_encoder_pid(26.5f, 0.0f, 0.0f, YAW_MAX_SPEED_RAD_S, 1000.0f, 100.0f);
@@ -130,6 +130,17 @@ YawAutoLqrEsoConfig_t pitch_vision_lqr_cfg = {
     0.0f, 0.0f, 2.0f, 0.1f, 0.0f, 10.0f, -J4340_TORQUE_LIMIT_NM, J4340_TORQUE_LIMIT_NM,
     120.0f, 0U, 0U, 1U
 };
+YawAutoLqrEso_t pitch_angle_lqi = {};
+YawAutoLqrEsoOutput_t pitch_angle_lqi_output = {};
+// Pitch 普通角度模式纯力矩 LQI（HI12 在线时遥控/键鼠角度共用，LiveWatch 可在线调参）：
+// k_theta=110, k_omega=5.0, k_i=60, 积分限幅 0.15 (最大 9 N*m), 软限 20 N*m, 斜率 350 N*m/s, eso=0
+YawAutoLqrEsoConfig_t pitch_angle_lqi_cfg = {
+    0.0907f, 0.1533f, 110.0f, 5.0f, 60.0f, 0.15f, 0.0f, 0.05f, 0.0f, 0.0f, 4.0f, 0.0f,
+    0.0f, 0.0f, 2.0f, 0.1f, 0.0f, 20.0f, -J4340_TORQUE_LIMIT_NM, J4340_TORQUE_LIMIT_NM,
+    350.0f, 0U, 0U, 1U
+};
+// 角度 LQI 可选电机侧微阻尼（默认 0.0f 纯力矩；过 3.55° 间隙若有撞齿，可在 LiveWatch 给 0.3~0.6 抑制）。
+volatile float pitch_angle_lqi_mit_kd = 0.0f;
 float pitch_vision_vel_ref = 0.0f;
 float pitch_vision_acc_ref = 0.0f;
 
@@ -214,6 +225,8 @@ static void ResetPitchControlState()
     pitch_control_output = 0.0f;
     pitch_target_speed = 0.0f;
     ResetPitchAnglePids();
+    YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
+    pitch_angle_lqi_output = {};
     YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
     pitch_vision_lqr_output = {};
     pitch_vision_vel_ref = 0.0f;
@@ -291,7 +304,7 @@ static uint16_t startup_protect = 0; // 遥控有效且 Pitch 在线时累计的
 	    auto &fdcan1 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan1);
         auto &fdcan2 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
         auto &fdcan3 = HAL::FDCAN::get_fdcan_bus_instance().get_device(HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
-    // FDCAN1：Pitch(Tx 0x08 / Rx 0x18)；FDCAN2：摩擦轮 0x201~0x203；FDCAN3：Yaw(Tx 0x07 / Rx 0x17) 与 拨弹轮 0x201。
+    // FDCAN1：Pitch(Tx 0x08 / Rx 0x18)；FDCAN2：摩擦轮 0x202~0x204；FDCAN3：Yaw(Tx 0x07 / Rx 0x17) 与 拨弹轮 0x201。
 
 
     fdcan1.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
@@ -304,7 +317,7 @@ static uint16_t startup_protect = 0; // 遥控有效且 Pitch 在线时累计的
     });
 
     fdcan2.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
-        if (frame.id >= 0x201 && frame.id <= 0x203 &&
+        if (frame.id >= 0x202 && frame.id <= 0x204 &&
             frame.dlc == 8 && !frame.is_extended_id && !frame.is_remote_frame)
         {
             friction_motor.Parse(frame);
@@ -679,7 +692,10 @@ else
 if (pitch_mode_changed != 0U || pitch_limit_reset != 0U)
 {
     ResetPitchAnglePids();
+    YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
+    pitch_angle_lqi_output = {};
     YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
+    pitch_vision_lqr_output = {};
 }
 
 // 完成目标保护后再取目标，确保 PID 不使用已被 FSM 撤回的向外目标。
@@ -730,30 +746,61 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
     pitch_target_speed = 0.0f;
     pitch_control_output = 0.0f;
     ResetPitchAnglePids();
+    YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
+    pitch_angle_lqi_output = {};
     YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
     pitch_vision_lqr_output = {};
 }
- // 角度模式：主控角度 PID 给目标速度，电机 MIT 内部计算速度纠偏力矩。
+ // 角度模式：HI12 在线且非视觉时使用纯力矩 LQI（同位枪管角+角速度+积分）；回退编码器时保留原外环 PID + MIT 速度环。
  else if (pitch_gimbal_fsm.Get_Control_Type() == GIMBAL_CONTROL_ANGLE)
 {
-    auto &pitch_angle_pid = is_keymouse
-        ? (pitch_using_encoder ? pitch_keymouse_angle_encoder_pid : pitch_keymouse_angle_hi12_pid)
-        : (pitch_using_encoder ? pitch_remote_angle_encoder_pid : pitch_remote_angle_hi12_pid);
-    pitch_target_speed = pitch_angle_pid.UpDate(pitch_error, 0.0f);
-    pitch_mit_kd = is_keymouse
-        ? (pitch_using_encoder ? PITCH_KEYMOUSE_ENCODER_MIT_KD : PITCH_KEYMOUSE_HI12_MIT_KD)
-        : (pitch_using_encoder ? PITCH_REMOTE_ANGLE_ENCODER_MIT_KD : PITCH_REMOTE_ANGLE_HI12_MIT_KD);
-    pitch_feedforward = pitch_gravity_output;
+    if (!pitch_using_encoder && pitch_gimbal_fsm.Get_Now_Status_Serial() != GIMBAL_STATUS_VISION)
+    {
+        const YawAutoLqrEsoFeedback_t lqi_fb = {
+            pitch_current_angle,
+            pitch_current_speed,
+            dm4340_state[1].torque_nm,
+            1U
+        };
+        const YawAutoLqrEsoReference_t lqi_ref = {
+            pitch_current_angle + pitch_error,
+            0.0f,
+            0.0f
+        };
+        YawAutoLqrEso_Calc(&pitch_angle_lqi, &pitch_angle_lqi_cfg, &lqi_fb, &lqi_ref,
+                           0.001f, &pitch_angle_lqi_output);
+        pitch_target_speed = 0.0f;
+        pitch_mit_kd = (pitch_angle_lqi_mit_kd > 0.0f) ? pitch_angle_lqi_mit_kd : 0.0f;
+        pitch_feedforward = pitch_angle_lqi_output.tau_cmd_nm + pitch_gravity_output;
+        ResetPitchAnglePids();
+    }
+    else
+    {
+        YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
+        pitch_angle_lqi_output = {};
+        auto &pitch_angle_pid = is_keymouse
+            ? (pitch_using_encoder ? pitch_keymouse_angle_encoder_pid : pitch_keymouse_angle_hi12_pid)
+            : (pitch_using_encoder ? pitch_remote_angle_encoder_pid : pitch_remote_angle_hi12_pid);
+        pitch_target_speed = pitch_angle_pid.UpDate(pitch_error, 0.0f);
+        pitch_mit_kd = is_keymouse
+            ? (pitch_using_encoder ? PITCH_KEYMOUSE_ENCODER_MIT_KD : PITCH_KEYMOUSE_HI12_MIT_KD)
+            : (pitch_using_encoder ? PITCH_REMOTE_ANGLE_ENCODER_MIT_KD : PITCH_REMOTE_ANGLE_HI12_MIT_KD);
+        pitch_feedforward = pitch_gravity_output;
+    }
 }
  // 遥控速度档直接给 MIT 目标速度，保留重力补偿。
  else if (pitch_gimbal_fsm.Get_Control_Type() == GIMBAL_CONTROL_SPEED)
 {
+    YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
+    pitch_angle_lqi_output = {};
     pitch_target_speed = pitch_gimbal_fsm.Get_Control_Output();
     pitch_mit_kd = PITCH_REMOTE_SPEED_MIT_KD;
     pitch_feedforward = pitch_gravity_output;
 }
  if (!pitch_using_encoder && pitch_gimbal_fsm.Get_Now_Status_Serial() == GIMBAL_STATUS_VISION)
 {
+    YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
+    pitch_angle_lqi_output = {};
     const YawAutoLqrEsoFeedback_t lqr_fb = {
         pitch_current_angle,
         pitch_current_speed,
@@ -787,6 +834,8 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
     pitch_feedforward = pitch_id_exc.ComputePureTorqueCommand(
         dm4340_state[1].angle_rad, dm4340_state[1].velocity_rads, pitch_gravity_output);
     ResetPitchAnglePids();
+    YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
+    pitch_angle_lqi_output = {};
     YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
     pitch_vision_lqr_output = {};
 }

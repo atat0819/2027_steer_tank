@@ -399,7 +399,8 @@ osDelay(500);
          gantry_command = {keyboard_cmd.gantry_forward, keyboard_cmd.gantry_reverse,
                            keyboard_cmd.valid, now_tick,
                            keyboard_cmd.gantry_2006_cv_forward, keyboard_cmd.gantry_2006_cv_reverse,
-                           keyboard_cmd.gantry_2006_fg_forward, keyboard_cmd.gantry_2006_fg_reverse};
+                           keyboard_cmd.gantry_2006_fg_forward, keyboard_cmd.gantry_2006_fg_reverse,
+                           keyboard_cmd.gantry_fast};
          taskEXIT_CRITICAL();
 
          //获取底盘旋转速度

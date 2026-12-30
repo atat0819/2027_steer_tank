@@ -14,7 +14,7 @@
 const uint8_t feeder_motor_idxs[1] = {1};
 BSP::Motor::Dji::GM3508<1> feeder_motor(0x200, feeder_motor_idxs, 0x200, HAL::FDCAN::FdcanDeviceId::HAL_Fdcan3);
 
-const uint8_t friction_motor_idxs[3] = {2, 1, 3}; // 左轮 ID2、右轮 ID1、下轮 ID3
+const uint8_t friction_motor_idxs[3] = {2, 3, 4}; // 左轮 ID2、右轮 ID3、下轮 ID4
 BSP::Motor::Dji::GM3508<3> friction_motor(0x200, friction_motor_idxs, 0x200, HAL::FDCAN::FdcanDeviceId::HAL_Fdcan2);
 
 using Remote = BSP::REMOTE_CONTROL::RemoteController;
@@ -355,8 +355,8 @@ feeder_motor.setCAN((int16_t)feeder_out, 1);
 feeder_motor.sendCAN();
 
 friction_motor.setCAN((int16_t)left_out, 2);
-friction_motor.setCAN((int16_t)right_out, 1);
-friction_motor.setCAN((int16_t)bottom_out, 3);
+friction_motor.setCAN((int16_t)right_out, 3);
+friction_motor.setCAN((int16_t)bottom_out, 4);
 
 friction_motor.sendCAN();
 Watchdog_RecordHeartbeat(WATCHDOG_TASK_GIMBAL);
@@ -374,7 +374,7 @@ void DJI3508_feedback() {
     dji3508_state[0].temperature   = feeder_motor.getTemperature(1);
 
     for (int i = 1; i < 4; i++) {
-        uint8_t slot = static_cast<uint8_t>(i); // 逻辑槽 1/2/3 对应左 ID2、右 ID1、下 ID3
+        uint8_t slot = static_cast<uint8_t>(i); // 逻辑槽 1/2/3 对应左 ID2、右 ID3、下 ID4
         dji3508_state[i].multi_angle   = friction_motor.getAddAngleDeg(slot);
         dji3508_state[i].angle_deg     = friction_motor.getAngleDeg(slot);
         dji3508_state[i].angle_rad     = friction_motor.getAngleRad(slot);
