@@ -61,7 +61,7 @@ int main() {
     def test_imu_source_switching_reanchor_and_raw_encoder_limits(self):
         task = (ROOT / "RtosTask/can_send_task.cpp").read_text(encoding="utf-8-sig")
         self.assertIn("pitch_imu_feedback_fsm.Update(pitch_imu_online, pitch_imu_sample, HAL_GetTick())", task)
-        self.assertIn("pitch_gimbal_fsm.Update_Angle_Limit(dm4340_state[1].angle_rad, pitch_current_angle)", task)
+        self.assertIn("pitch_gimbal_fsm.Update_Angle_Limit(pitch_limit_feedback, pitch_current_angle)", task)
         self.assertLess(task.index("pitch_target_angle = pitch_current_angle;"),
                         task.index("UpdateMotorEnable(pitch_motor,"))
         loop = task.split("    for(;;)", 1)[1]

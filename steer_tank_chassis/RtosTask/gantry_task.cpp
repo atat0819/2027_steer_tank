@@ -109,14 +109,19 @@ extern "C" void gantry_task(void *argument)
         taskEXIT_CRITICAL();
         const bool online1 = gantry_3508_motor.isConnected(1, 5);
         const bool online2 = gantry_3508_motor.isConnected(2, 6);
-        const bool enabled = input.keyboard_online && input.s1 == 3U && input.s2 == 3U && online1 && online2;
-        const bool control_allowed = enabled && IsGantryCommandFresh(command, now_tick);
+        // 双下断流，双中按键控制，其余在线挡位忽略按键并保持零速闭环。
+        const bool keyboard_mode = input.s1 == 3U && input.s2 == 3U;
+        const bool double_down = input.s1 == 2U && input.s2 == 2U;
+        const bool base_allowed = input.keyboard_online && !double_down &&
+                                  (!keyboard_mode || IsGantryCommandFresh(command, now_tick));
+        const bool control_allowed = base_allowed && online1 && online2;
         const auto previous_state = gantry_fsm.GetState();
         taskENTER_CRITICAL();
         const float angle0_deg = gantry_3508_motor.getAddAngleDeg(1);
         const float angle1_deg = gantry_3508_motor.getAddAngleDeg(2);
         taskEXIT_CRITICAL();
-        gantry_fsm.Update(command.forward, command.reverse, control_allowed, angle0_deg, angle1_deg, command.fast);
+        gantry_fsm.Update(keyboard_mode && command.forward, keyboard_mode && command.reverse,
+                          control_allowed, angle0_deg, angle1_deg, command.fast);
         for (uint8_t i = 0; i < 2; ++i)
         {
             float output = 0.0f;
@@ -135,18 +140,18 @@ extern "C" void gantry_task(void *argument)
         }
         gantry_3508_motor.sendCAN();
 
-        const bool base_allowed = input.keyboard_online && input.s1 == 3U && input.s2 == 3U &&
-                                  IsGantryCommandFresh(command, now_tick);
         bool online_2006[4] = {};
         for (uint8_t i = 0; i < 4; ++i)
         {
             online_2006[i] = gantry_2006_motor.isConnected(i + 1, i + 1);
         }
         UpdateGantry2006Pair(gantry_2006_cv_fsm, speed_pid_2006_cv, 1,
-                             command.m2006_cv_forward, command.m2006_cv_reverse, command.fast,
+                             keyboard_mode && command.m2006_cv_forward,
+                             keyboard_mode && command.m2006_cv_reverse, command.fast,
                              base_allowed && online_2006[0] && online_2006[1]);
         UpdateGantry2006Pair(gantry_2006_fg_fsm, speed_pid_2006_fg, 3,
-                             command.m2006_fg_forward, command.m2006_fg_reverse, command.fast,
+                             keyboard_mode && command.m2006_fg_forward,
+                             keyboard_mode && command.m2006_fg_reverse, command.fast,
                              base_allowed && online_2006[2] && online_2006[3]);
         gantry_2006_motor.sendCAN();
 

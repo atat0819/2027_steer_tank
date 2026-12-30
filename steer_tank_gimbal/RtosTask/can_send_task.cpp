@@ -45,10 +45,16 @@ namespace
 constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 2.0f * kPi;
 constexpr float DEG_TO_RAD = kPi / 180.0f;
+constexpr float RAD_TO_DEG = 180.0f / kPi;
 constexpr float J4340_TORQUE_LIMIT_NM = 27.0f; // 与 J4340 Parameters 的 T_MIN/T_MAX 对齐，N*m
 constexpr float PITCH_MAX_SPEED_RAD_S = 10.0f;
 constexpr float YAW_MAX_SPEED_RAD_S = 10.0f;
 constexpr float PITCH_ENCODER_HORIZONTAL_RAD = -70.37f * DEG_TO_RAD; // 暂以 ID8 最低点为水平零点，待标定
+// Pitch 机械限位：HI12 在线时按枪管陀螺仪角限位（避开电机与枪管间 ~3.5° 回差），离线回退编码器限位。
+constexpr float PITCH_HI12_MIN_ANGLE_RAD = -34.97f * DEG_TO_RAD; // 最高点（抬头极限）实测 -34.97°
+constexpr float PITCH_HI12_MAX_ANGLE_RAD = +0.69f * DEG_TO_RAD;  // 最低点（低头极限）实测 +0.69°
+constexpr float PITCH_ENC_MIN_ANGLE_RAD = -95.7f * DEG_TO_RAD;   // 编码器回退最高点实测 -95.69°
+constexpr float PITCH_ENC_MAX_ANGLE_RAD = -67.0f * DEG_TO_RAD;   // 编码器回退最低点实测 -67.06°
 constexpr float PITCH_IMU_SIGN = 1.0f; // HI12 为 RFU 坐标系，Pitch 欧拉角(angle[1])与 X 轴角速度(gyro[0])绕 Pitch 转轴且与 ID8 编码器同向，仅转换反馈。
 
 // 编码器度数和配置中的角度数值，进入控制计算前统一转换为弧度。
@@ -75,16 +81,18 @@ float DegreesToRadians(float value)
 ALG::PID::PID pitch_remote_angle_encoder_pid(10.0f,0.0f, 0.0f, PITCH_MAX_SPEED_RAD_S, 1000.0f, 100.0f);
  float PITCH_REMOTE_ANGLE_ENCODER_MIT_KD = 1.3f;
 
-// Pitch 遥控 + HI12
-ALG::PID::PID pitch_remote_angle_hi12_pid(32.0f,0.015f, 0.0f, PITCH_MAX_SPEED_RAD_S, 1000.0f, 100.0f);
+// Pitch 遥控 + HI12（外环角度 PID -> 内环速度 PID 纯力矩）
+ALG::PID::PID pitch_remote_angle_hi12_pid(12.0f, 0.0f, 0.0f, PITCH_MAX_SPEED_RAD_S, 500.0f, 0.0f);
+ALG::PID::PID pitch_remote_speed_hi12_pid(10.0f, 0.015f, 0.0f, 20.0f, 750.0f, 0.0f);
  float PITCH_REMOTE_ANGLE_HI12_MIT_KD = 1.7f;
 
 // Pitch 键鼠 + 编码器
 ALG::PID::PID pitch_keymouse_angle_encoder_pid(26.5f, 0.0f, 0.0f, PITCH_MAX_SPEED_RAD_S, 1000.0f, 100.0f);
 constexpr float PITCH_KEYMOUSE_ENCODER_MIT_KD = 1.3f;
 
-// Pitch 键鼠 + HI12
-ALG::PID::PID pitch_keymouse_angle_hi12_pid(26.5f, 0.0f, 0.0f, PITCH_MAX_SPEED_RAD_S, 1000.0f, 100.0f);
+// Pitch 键鼠 + HI12（外环角度 PID -> 内环速度 PID 纯力矩）
+ALG::PID::PID pitch_keymouse_angle_hi12_pid(12.0f, 0.0f, 0.0f, PITCH_MAX_SPEED_RAD_S, 500.0f, 0.0f);
+ALG::PID::PID pitch_keymouse_speed_hi12_pid(10.0f, 0.015f, 0.0f, 20.0f, 750.0f, 0.0f);
 constexpr float PITCH_KEYMOUSE_HI12_MIT_KD = 1.3f;
 
 constexpr float PITCH_REMOTE_SPEED_MIT_KD = 1.3f; // 遥控器单速度环
@@ -218,6 +226,8 @@ static void ResetPitchAnglePids()
     pitch_remote_angle_hi12_pid.reset();
     pitch_keymouse_angle_encoder_pid.reset();
     pitch_keymouse_angle_hi12_pid.reset();
+    pitch_remote_speed_hi12_pid.reset();
+    pitch_keymouse_speed_hi12_pid.reset();
 }
 
 static void ResetPitchControlState()
@@ -276,14 +286,14 @@ extern "C" void can_send_task(void *argument)
 // ==================== Pitch 状态机参数 ====================
 // Pitch 闭环与机械限位均取 ID8 原始编码器。
 // 上下限沿用用户提供的原始编码器角。
-pitch_gimbal_fsm_config.angle_step = DegreesToRadians(0.11f); // 单位摇杆每次累加 0.11 度
+pitch_gimbal_fsm_config.angle_step = DegreesToRadians(0.07f); // 单位摇杆每次累加 0.11 度
 pitch_gimbal_fsm_config.speed_scale = PITCH_MAX_SPEED_RAD_S; // 满杆对应 10 rad/s
 pitch_gimbal_fsm_config.mouse_speed_scale = DegreesToRadians(0.2f);   // 预留鼠标速度比例，当前 FSM 未读取
-pitch_gimbal_fsm_config.mouse_angle_scale = DegreesToRadians(0.013f);  // 累计鼠标 Y 位移每像素改变目标 0.013 度
-pitch_gimbal_fsm_config.min_angle = DegreesToRadians(-96.0f);    // 距机械最高点预留 1°，禁止继续减小编码器角
-pitch_gimbal_fsm_config.max_angle = DegreesToRadians(-64.0f);    // 距机械最低点预留 1°，禁止继续增大编码器角
-pitch_gimbal_fsm_config.limit_angle = 1U; // 限位总开关；实际到边界后另拦截最终向外力矩
-pitch_gimbal_fsm_config.limit_upper_torque = 0U; // 保留上限目标保护，允许正力矩支撑重力/制动下降；下限仍拦负力矩
+pitch_gimbal_fsm_config.mouse_angle_scale = DegreesToRadians(0.007f);  // 累计鼠标 Y 位移每像素改变目标 0.013 度
+pitch_gimbal_fsm_config.min_angle = PITCH_HI12_MIN_ANGLE_RAD;    // HI12 在线最高点（抬头上限）实测 -34.97°
+pitch_gimbal_fsm_config.max_angle = PITCH_HI12_MAX_ANGLE_RAD;    // HI12 在线最低点（低头下限）实测 +0.69°；离线回退编码器 [-95.7°, -67.0°]
+pitch_gimbal_fsm_config.limit_angle = 1U; // 限位总开关：保留两端边界目标保护防累加跑飞
+pitch_gimbal_fsm_config.limit_upper_torque = 0U; // 最低点不拦正力矩，最高点仍拦负力矩
 // 沿用现有限位策略：机械边界收回向外目标，最终发送前拦截向外力矩。
 // 到机械边界后，Update_Angle_Limit 收回向外目标，最终 Limit_Torque 拦截向外力矩。
 pitch_gimbal_fsm_config.limit_target_angle = 0U; // 遥控、键鼠、视觉目标均使用边界目标保护
@@ -658,8 +668,15 @@ else
 // Pitch 在线时用原始编码器更新机械限位。
 // 第一个角用于与 min/max 比较；第二个角用于收回向外目标。
 // 到机械边界且目标仍向外时，收回到当前控制角；最终再拦截向外力矩。
+// HI12 在线时按枪管 HI12 角限位（[-34.97°, +0.69°]）；离线回退编码器时自动切回编码器限位（[-95.7°, -67.0°]）。
+const float pitch_limit_min = pitch_using_encoder ? PITCH_ENC_MIN_ANGLE_RAD : PITCH_HI12_MIN_ANGLE_RAD;
+const float pitch_limit_max = pitch_using_encoder ? PITCH_ENC_MAX_ANGLE_RAD : PITCH_HI12_MAX_ANGLE_RAD;
+const float pitch_limit_feedback = pitch_using_encoder ? dm4340_state[1].angle_rad : pitch_current_angle;
+pitch_gimbal_fsm_config.min_angle = pitch_limit_min;
+pitch_gimbal_fsm_config.max_angle = pitch_limit_max;
+pitch_gimbal_fsm.Set_Angle_Limit_Bounds(pitch_limit_min, pitch_limit_max);
 if (pitch_motor_online)
-    pitch_gimbal_fsm.Update_Angle_Limit(dm4340_state[1].angle_rad, pitch_current_angle);
+    pitch_gimbal_fsm.Update_Angle_Limit(pitch_limit_feedback, pitch_current_angle);
 const uint8_t pitch_mode_changed = pitch_gimbal_fsm.Take_Mode_Changed_Flag();
 const uint8_t pitch_limit_reset = pitch_gimbal_fsm.Take_Limit_Reset_Flag();
 
@@ -706,9 +723,9 @@ if (pitch_in_vision && pitch_mode_changed == 0U && pitch_limit_reset == 0U)
 {
     pitch_current_speed = pitch_imu_sample.pitch_speed_rad_s;
     const bool at_min = pitch_gimbal_fsm_config.limit_angle != 0U &&
-                        dm4340_state[1].angle_rad <= pitch_gimbal_fsm_config.min_angle;
+                        pitch_limit_feedback <= pitch_gimbal_fsm_config.min_angle;
     const bool at_max = pitch_gimbal_fsm_config.limit_angle != 0U &&
-                        dm4340_state[1].angle_rad >= pitch_gimbal_fsm_config.max_angle;
+                        pitch_limit_feedback >= pitch_gimbal_fsm_config.max_angle;
     if ((at_min && pitch_vision_vel_ref < 0.0f) || (at_max && pitch_vision_vel_ref > 0.0f))
         pitch_vision_vel_ref = 0.0f;
     if ((at_min && pitch_vision_acc_ref < 0.0f) || (at_max && pitch_vision_acc_ref > 0.0f))
@@ -751,33 +768,26 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
     YawAutoLqrEso_Reset(&pitch_vision_lqr, pitch_current_angle, pitch_current_speed);
     pitch_vision_lqr_output = {};
 }
- // 角度模式：HI12 在线且非视觉时使用纯力矩 LQI（同位枪管角+角速度+积分）；回退编码器时保留原外环 PID + MIT 速度环。
+ // 角度模式：HI12 在线且非视觉时使用主控角度-速度双环 PID 纯力矩（mit_kd=0）；回退编码器时保留原外环 PID + MIT 速度环。
  else if (pitch_gimbal_fsm.Get_Control_Type() == GIMBAL_CONTROL_ANGLE)
 {
     if (!pitch_using_encoder && pitch_gimbal_fsm.Get_Now_Status_Serial() != GIMBAL_STATUS_VISION)
     {
-        const YawAutoLqrEsoFeedback_t lqi_fb = {
-            pitch_current_angle,
-            pitch_current_speed,
-            dm4340_state[1].torque_nm,
-            1U
-        };
-        const YawAutoLqrEsoReference_t lqi_ref = {
-            pitch_current_angle + pitch_error,
-            0.0f,
-            0.0f
-        };
-        YawAutoLqrEso_Calc(&pitch_angle_lqi, &pitch_angle_lqi_cfg, &lqi_fb, &lqi_ref,
-                           0.001f, &pitch_angle_lqi_output);
-        pitch_target_speed = 0.0f;
-        pitch_mit_kd = (pitch_angle_lqi_mit_kd > 0.0f) ? pitch_angle_lqi_mit_kd : 0.0f;
-        pitch_feedforward = pitch_angle_lqi_output.tau_cmd_nm + pitch_gravity_output;
-        ResetPitchAnglePids();
+        YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
+        pitch_angle_lqi_output = {};
+        auto &pitch_angle_pid = is_keymouse ? pitch_keymouse_angle_hi12_pid : pitch_remote_angle_hi12_pid;
+        auto &pitch_speed_pid = is_keymouse ? pitch_keymouse_speed_hi12_pid : pitch_remote_speed_hi12_pid;
+        pitch_target_speed = pitch_angle_pid.UpDate(pitch_error, 0.0f);
+        const float pitch_speed_torque = pitch_speed_pid.UpDate(pitch_target_speed, pitch_current_speed);
+        pitch_mit_kd = 0.0f;
+        pitch_feedforward = pitch_speed_torque + pitch_gravity_output;
     }
     else
     {
         YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
         pitch_angle_lqi_output = {};
+        pitch_remote_speed_hi12_pid.reset();
+        pitch_keymouse_speed_hi12_pid.reset();
         auto &pitch_angle_pid = is_keymouse
             ? (pitch_using_encoder ? pitch_keymouse_angle_encoder_pid : pitch_keymouse_angle_hi12_pid)
             : (pitch_using_encoder ? pitch_remote_angle_encoder_pid : pitch_remote_angle_hi12_pid);
@@ -793,6 +803,8 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
 {
     YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
     pitch_angle_lqi_output = {};
+    pitch_remote_speed_hi12_pid.reset();
+    pitch_keymouse_speed_hi12_pid.reset();
     pitch_target_speed = pitch_gimbal_fsm.Get_Control_Output();
     pitch_mit_kd = PITCH_REMOTE_SPEED_MIT_KD;
     pitch_feedforward = pitch_gravity_output;
@@ -801,6 +813,8 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
 {
     YawAutoLqrEso_Reset(&pitch_angle_lqi, pitch_current_angle, pitch_current_speed);
     pitch_angle_lqi_output = {};
+    pitch_remote_speed_hi12_pid.reset();
+    pitch_keymouse_speed_hi12_pid.reset();
     const YawAutoLqrEsoFeedback_t lqr_fb = {
         pitch_current_angle,
         pitch_current_speed,
@@ -855,11 +869,11 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
         pitch_control_output = pitch_gimbal_fsm.Limit_Torque(pitch_control_output);
 
         // 方向限位生效期间始终关闭 MIT 速度反馈，避免电机随后自行生成向外力矩。
-        // 限位判断始终使用原始电机编码器角；上限仍按原配置允许正力矩支撑。
+        // 限位判断与 Update_Angle_Limit 共用同一反馈源（HI12 在线取枪管角，离线回退编码器）。
         const bool pitch_torque_limit_active = pitch_gimbal_fsm_config.limit_angle != 0U &&
-            (dm4340_state[1].angle_rad <= pitch_gimbal_fsm_config.min_angle ||
+            (pitch_limit_feedback <= pitch_gimbal_fsm_config.min_angle ||
              (pitch_gimbal_fsm_config.limit_upper_torque != 0U &&
-              dm4340_state[1].angle_rad >= pitch_gimbal_fsm_config.max_angle));
+              pitch_limit_feedback >= pitch_gimbal_fsm_config.max_angle));
         if (pitch_torque_limit_active || pitch_control_output != pitch_estimated_torque)
         {
             pitch_mit_kd = 0.0f;
@@ -938,21 +952,25 @@ while (pitch_error < -kPi) pitch_error += kTwoPi;
                         feedback.valid_flags == BoardLink::kFeedbackAllValid ? 1U : 0U;
         taskEXIT_CRITICAL();
         Gimbal485_UpdateFeedback(feedback);
-        // USB JustFloat CH0–14：Pitch 参数辨识 15 通道（含辨识阶段号）。
+        // USB JustFloat CH0–14：角度/角速度统一转为 ° 和 °/s，CH9/CH10 直接发 HI12 原始数据。
+        taskENTER_CRITICAL();
+        const float hi12_raw_pitch_deg = imu.GetAngle(1);
+        const float hi12_raw_gyro_x_dps = imu.GetGyro(0);
+        taskEXIT_CRITICAL();
         const bool pitch_motor_enabled =
             (feedback.valid_flags & BoardLink::kPitchValid) != 0U && pitch_drive_status == 1U;
         vofa_send_pitch_id_sample(
             static_cast<float>(HAL_GetTick()) * 0.001f,
-            pitch_current_angle,
-            pitch_current_speed,
+            pitch_current_angle * RAD_TO_DEG,
+            pitch_current_speed * RAD_TO_DEG,
             pitch_control_output,
             dm4340_state[1].torque_nm,
-            dm4340_state[1].angle_rad,
-            dm4340_state[1].velocity_rads,
-            pitch_imu_sample.pitch_rad,
-            pitch_imu_sample.pitch_speed_rad_s,
-            pitch_target_angle,
-            pitch_target_speed,
+            dm4340_state[1].angle_deg,
+            dm4340_state[1].velocity_rads * RAD_TO_DEG,
+            hi12_raw_pitch_deg,
+            hi12_raw_gyro_x_dps,
+            pitch_target_angle * RAD_TO_DEG,
+            pitch_target_speed * RAD_TO_DEG,
             pitch_imu_online,
             pitch_using_encoder,
             pitch_motor_enabled,
@@ -1098,17 +1116,17 @@ void vofa_send_pitch_id_sample(float timestamp_s,
                                uint8_t id_state)
 {
     const float data[15] = {
-        timestamp_s,
+        target_angle_rad,
         current_angle,
+        target_speed_rads,
         current_speed,
         cmd_torque_nm,
         fb_torque_nm,
+        timestamp_s,
         encoder_angle_rad,
         encoder_speed_rads,
         imu_angle_rad,
         imu_speed_rads,
-        target_angle_rad,
-        target_speed_rads,
         imu_online ? 1.0f : 0.0f,
         using_encoder ? 1.0f : 0.0f,
         motor_enabled ? 1.0f : 0.0f,

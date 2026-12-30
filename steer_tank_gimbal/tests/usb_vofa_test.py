@@ -132,8 +132,8 @@ int main() {
                               -0.48f, 0.72f, -0.3f, 0.6f, true, false, true, 3U);
     assert(calls == pitch_before + 1 && sent_length == 64);
     const float expected_pitch_id[15] = {
-        1.25f, -0.5f, 0.75f, 2.5f, 2.25f, -1.2f, 0.8f,
-        -0.48f, 0.72f, -0.3f, 0.6f, 1.0f, 0.0f, 1.0f, 3.0f
+        -0.3f, -0.5f, 0.6f, 0.75f, 2.5f, 2.25f, 1.25f,
+        -1.2f, 0.8f, -0.48f, 0.72f, 1.0f, 0.0f, 1.0f, 3.0f
     };
     assert(std::memcmp(captured, expected_pitch_id, sizeof(expected_pitch_id)) == 0);
     assert(std::memcmp(captured + sizeof(expected_pitch_id), tail, sizeof(tail)) == 0);

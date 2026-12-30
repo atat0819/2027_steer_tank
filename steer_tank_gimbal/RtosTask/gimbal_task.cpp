@@ -44,8 +44,8 @@ Class_Friction_FSM friction_fsm;
 ALG::FireControl::SingleShotHeatLimiter single_shot_heat_limiter;
 ALG::FireControl::FrictionShotDetector friction_shot_detector;
 
-ALG::PID::PID feeder_angle_pid(3.6f, 0.0f, 1.3f, 10000.0f, 1000.0f, 100.0f);
-ALG::PID::PID feeder_speed_pid(3.6f, 0.0f, 0.6f, 16384.0f, 1000.0f, 100.0f);
+ALG::PID::PID feeder_angle_pid(4.0f, 0.0f, 1.3f, 10000.0f, 1000.0f, 100.0f);
+ALG::PID::PID feeder_speed_pid(4.0f, 0.01f, 0.6f, 16384.0f, 1000.0f, 100.0f);
 ALG::PID::PID feeder_angle_pid_speed(2.5f, 0.00f, 0.0f, 5000.0f, 1000.0f, 100.0f);
 ALG::PID::PID feeder_stop_pid(0.0f, 0.00f, 0.0f, 20000.0f, 1000.0f, 100.0f);
 

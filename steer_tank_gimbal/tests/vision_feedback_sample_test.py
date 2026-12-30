@@ -15,6 +15,7 @@ program = r'''
 #define taskENTER_CRITICAL() ((void)0)
 #define taskEXIT_CRITICAL() ((void)0)
 constexpr float Rad(float deg) { return deg * 0.017453292519943295f; }
+constexpr float RAD_TO_DEG = 57.29577951308232f;
 float DegreesToRadians(float deg) { return Rad(deg); }
 constexpr float PITCH_ENCODER_HORIZONTAL_RAD = Rad(-70.37f);
 namespace Remote { enum { UP=1, DOWN=2, MIDDLE=3 }; }
@@ -26,6 +27,8 @@ uint32_t HAL_GetTick() { return 100; }
 struct {
     float quaternion[4]{2,0,0,0};
     float GetQuaternion(int i) { return quaternion[i]; }
+    float GetAngle(int i) { assert(i==1); return 9; }
+    float GetGyro(int i) { assert(i==0); return 10; }
     unsigned GetFrameCount() { return 1; }
     unsigned GetLastFrameMs() { return imu_online_stub ? 1 : 0; }
 } imu;
@@ -40,7 +43,7 @@ BoardLink::GimbalData captured;
 void Gimbal485_UpdateFeedback(const BoardLink::GimbalData &data) { captured=data; }
 float pitch_target_angle=-1, pitch_target_speed=2, pitch_current_angle=-3, pitch_current_speed=4;
 float pitch_control_output=5;
-struct { float torque_nm=6, angle_rad=7, velocity_rads=8; } dm4340_state[2];
+struct { float torque_nm=6, angle_deg=7, angle_rad=7, velocity_rads=8; } dm4340_state[2];
 struct { float pitch_rad=9, pitch_speed_rad_s=10; } pitch_imu_sample;
 bool pitch_imu_online=true, pitch_using_encoder=false;
 bool last_motor_enabled=false;
@@ -49,8 +52,8 @@ void vofa_send_pitch_id_sample(float t, float ca, float cs, float cmd_t, float f
                                float enc_a, float enc_v, float imu_a, float imu_v,
                                float tgt_a, float tgt_v, bool imu_on, bool use_enc,
                                bool motor_en, uint8_t id_state) {
-    assert(std::fabs(t-0.1f)<1e-6f && ca==-3 && cs==4 && cmd_t==5 && fb_t==6);
-    assert(enc_a==7 && enc_v==8 && imu_a==9 && imu_v==10 && tgt_a==-1 && tgt_v==2);
+    assert(std::fabs(t-0.1f)<1e-6f && std::fabs(ca-(-3*RAD_TO_DEG))<1e-4f && std::fabs(cs-(4*RAD_TO_DEG))<1e-4f && cmd_t==5 && fb_t==6);
+    assert(enc_a==7 && std::fabs(enc_v-(8*RAD_TO_DEG))<1e-4f && imu_a==9 && imu_v==10 && std::fabs(tgt_a-(-1*RAD_TO_DEG))<1e-4f && std::fabs(tgt_v-(2*RAD_TO_DEG))<1e-4f);
     assert(imu_on && !use_enc && id_state==3);
     last_motor_enabled = motor_en;
 }

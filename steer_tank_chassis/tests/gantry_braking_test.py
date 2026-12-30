@@ -6,15 +6,12 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 source = (ROOT / 'RtosTask/gantry_task.cpp').read_text(encoding='utf-8')
 start = source.index('        const bool online1')
-end = source.index('        gantry_3508_motor.sendCAN();', start)
-control = source[start:end + len('        gantry_3508_motor.sendCAN();')]
+end = source.index('        gantry_2006_motor.sendCAN();', start)
+control = source[start:end + len('        gantry_2006_motor.sendCAN();')]
 start = source.index('GantryFSM gantry_fsm(')
 definitions = source[start:source.index('\nnamespace', start)]
 start = source.index('void UpdateGantry2006Pair(')
 pair_control = source[start:source.index('\n} // namespace', start)]
-start = source.index('        const bool base_allowed')
-end = source.index('        gantry_2006_motor.sendCAN();', start)
-control_2006 = source[start:end + len('        gantry_2006_motor.sendCAN();')]
 harness = r'''
 #include <cassert>
 #include <cstdint>
@@ -40,7 +37,6 @@ GantryCommand command{true, false, true, 100U};
 uint32_t now_tick = 100U;
 void step() {
 CONTROL
-CONTROL_2006
 }
 void assert_zero_current() {
     assert(gantry_3508_motor.current[0] == 0);
@@ -85,8 +81,6 @@ int main() {
     // Loss of authorization must send zero current even while the motor moves.
     input.keyboard_online = false; step(); assert_zero_current();
     input.keyboard_online = true;
-    input.s1 = 2; step(); assert_zero_current(); input.s1 = 3;
-    input.s2 = 2; step(); assert_zero_current(); input.s2 = 3;
     gantry_3508_motor.online[0] = false; step(); assert_zero_current();
     gantry_3508_motor.online[0] = true;
     gantry_3508_motor.online[1] = false; step(); assert_zero_current();
@@ -158,13 +152,40 @@ int main() {
     }
     input.keyboard_online = false; step(); assert_zero_2006_current();
     input.keyboard_online = true;
-    input.s1 = 2; step(); assert_zero_2006_current(); input.s1 = 3;
-    input.s2 = 2; step(); assert_zero_2006_current(); input.s2 = 3;
     command.valid = false; step(); assert_zero_2006_current(); command.valid = true;
     now_tick += 100U; step(); assert_zero_2006_current();
+
+    // On switch changes, ignore both a pending motion command and the reset keyboard command.
+    for (int i = 0; i < 4; ++i) gantry_2006_motor.speed[i] = i % 2 ? -60 : 60;
+    for (input.s1 = 1; input.s1 <= 3; ++input.s1) {
+        for (input.s2 = 1; input.s2 <= 3; ++input.s2) {
+            if (input.s1 == 3 && input.s2 == 3) continue;
+            for (bool pending : {true, false}) {
+                command = {pending, false, pending, now_tick};
+                command.m2006_cv_forward = command.m2006_fg_forward = pending;
+                step();
+                if (input.s1 == 2 && input.s2 == 2) {
+                    assert_zero_current();
+                    assert_zero_2006_current();
+                    continue;
+                }
+                for (int i = 0; i < 2; ++i) {
+                    assert(gantry_fsm.TargetSpeed(i) == 0);
+                    assert(gantry_2006_cv_fsm.TargetSpeed(i) == 0);
+                    assert(gantry_2006_fg_fsm.TargetSpeed(i) == 0);
+                    assert(gantry_3508_motor.current[i] * gantry_3508_motor.speed[i] < 0);
+                }
+                for (int i = 0; i < 4; ++i)
+                    assert(gantry_2006_motor.current[i] * gantry_2006_motor.speed[i] < 0);
+            }
+        }
+    }
+    input.s1 = input.s2 = 1;
+    input.keyboard_online = false;
+    step(); assert_zero_current(); assert_zero_2006_current();
 }
 '''.replace('DEFINITIONS', definitions).replace('PAIR_CONTROL', pair_control) \
-   .replace('CONTROL_2006', control_2006).replace('CONTROL\n', control + '\n')
+   .replace('CONTROL\n', control + '\n')
 
 with tempfile.TemporaryDirectory() as directory:
     work = Path(directory)

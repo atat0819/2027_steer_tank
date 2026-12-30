@@ -17,9 +17,11 @@ for axis, motor in (("pitch", 1),):
     assert f"{axis}_mode_changed != 0U || {axis}_limit_reset != 0U" in task
     assert f"{axis}_gimbal_fsm.Take_Limit_Reset_Flag()" in task
 
-assert "pitch_gimbal_fsm.Update_Angle_Limit(dm4340_state[1].angle_rad, pitch_current_angle)" in task
-assert "pitch_gimbal_fsm_config.min_angle = DegreesToRadians(-96.0f)" in task
-assert "pitch_gimbal_fsm_config.max_angle = DegreesToRadians(-64.0f)" in task
+assert "pitch_gimbal_fsm.Update_Angle_Limit(pitch_limit_feedback, pitch_current_angle)" in task
+assert "PITCH_HI12_MIN_ANGLE_RAD = -34.97f * DEG_TO_RAD" in task
+assert "PITCH_HI12_MAX_ANGLE_RAD = +0.69f * DEG_TO_RAD" in task
+assert "pitch_gimbal_fsm_config.min_angle = PITCH_HI12_MIN_ANGLE_RAD" in task
+assert "pitch_gimbal_fsm_config.max_angle = PITCH_HI12_MAX_ANGLE_RAD" in task
 assert "Set_Angle_Limit_Enabled" not in task
 assert "pitch_gimbal_fsm_config.limit_target_angle = 0U" in task
 assert "pitch_gimbal_fsm_config.limit_upper_torque = 0U" in task

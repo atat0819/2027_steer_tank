@@ -77,6 +77,11 @@ public:
     void ReAnchor(float new_angle);
     // 两个角均为 rad；限位取原始编码器，控制角取当前选定的 IMU/编码器反馈。
     void Update_Angle_Limit(float limit_feedback_angle, float current_control_angle);
+    void Set_Angle_Limit_Bounds(float min_angle, float max_angle)
+    {
+        config.min_angle = min_angle;
+        config.max_angle = max_angle;
+    }
     float Limit_Torque(float torque_nm);
     uint8_t Take_Limit_Reset_Flag();
 
