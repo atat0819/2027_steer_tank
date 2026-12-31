@@ -28,7 +28,104 @@ static void compute_wrench(const float currents[4], const float angles[4], float
     }
 }
 
+static void check_body_pid() {
+    using C = SwerveForceControl;
+    constexpr float r=C::WHEEL_RADIUS, b=C::HALF_WIDTH, dt=C::CONTROL_PERIOD;
+    const float forward[]={1,0,0}, stop[3]={}, angle[4]={}, zero[4]={};
+    const float measured[]={(.95f-.1f*b)/r,(.95f+.1f*b)/r,(.95f+.1f*b)/r,(.95f-.1f*b)/r};
+    float tgt[4],fb[3],amps[4];
+    C c;
+    c.UpdateDrive(forward,angle,measured,tgt,fb,amps,2.5f);
+    assert(near(fb[0],.95f) && near(fb[2],.1f));
+    assert(near(c.integral[0],.05f*c.body_ki[0]*dt,1e-5f));
+    assert(near(c.integral[2],-.1f*c.body_ki[2]*dt,1e-5f));
+    assert(near(c.body_force[0],.05f*c.body_kp[0]+c.integral[0]));
+    assert(near(c.body_force[2],-.1f*c.body_kp[2]+c.integral[2]));
+    for (int i=0;i<4;++i) {
+        const float side=(i==0 || i==3) ? -1.f : 1.f;
+        const float tau=r*(c.body_force[0]+side*c.body_force[2]/b)/4;
+        assert(near(tgt[i],0));
+        assert(near(c.torque_feedforward[i],tau));
+        assert(near(amps[i],c.wheel_current[i]+tau/C::WHEEL_TORQUE_PER_AMP));
+    }
+    // Only the common request was cut. The fully protected yaw integral must remain.
+    c.ApplyAllocationScale(.1f,1.f);
+    assert(near(c.integral[0],0,1e-7f));
+    assert(c.integral[2]<-.001f);
+    c.Reset();
+    for (int j=0;j<1000;++j) {
+        c.UpdateDrive(forward,angle,measured,tgt,fb,amps,1.25f);
+        c.ApplyAllocationScale(.1f,.2f);
+    }
+    for (float value:c.integral) assert(near(value,0,1e-7f));
+    for (int j=0;j<6000;++j) c.UpdateDrive(forward,angle,measured,tgt,fb,amps,1.25f);
+    assert(near(c.integral[0],c.integral_limit[0]));
+    assert(near(c.integral[2],-c.integral_limit[2]));
+    // Opposite error can unwind a saturated integral even with power limiting.
+    const float opposite[]={(1.001f+.001f*b)/r,(1.001f-.001f*b)/r,
+                            (1.001f-.001f*b)/r,(1.001f+.001f*b)/r};
+    c.UpdateDrive(forward,angle,opposite,tgt,fb,amps,1.25f);
+    c.ApplyAllocationScale(.1f,.2f);
+    assert(c.integral[0]<c.integral_limit[0] && c.integral[2]>-c.integral_limit[2]);
+    // The P term can already have reversed while the previous I term is still unloading.
+    const float old_x=c.integral[0], old_yaw=c.integral[2];
+    const float stronger[]={(1.15f+.25f*b)/r,(1.15f-.25f*b)/r,(1.15f-.25f*b)/r,(1.15f+.25f*b)/r};
+    c.UpdateDrive(forward,angle,stronger,tgt,fb,amps,1.25f);
+    c.ApplyAllocationScale(.1f,.2f);
+    assert(c.integral[0]<old_x && c.integral[2]>old_yaw);
+    // All locked or invalid feedback reset clears force memory without releasing the wheel brakes.
+    c.UpdateDrive(stop,angle,measured,tgt,fb,amps,1.25f);
+    for (float value:c.integral) assert(value==0);
+    for (float v:amps) assert(v<0);
+    c.UpdateDrive(stop,angle,zero,tgt,fb,amps,1.25f);
+    for (float v:amps) assert(v==0);
+    c.UpdateDrive(forward,angle,measured,tgt,fb,amps,1.25f);
+    c.Reset();
+    for (float v:c.integral) assert(v==0);
+    for (float v:c.torque_feedforward) assert(v==0);
+    for (float v:c.priority_amps) assert(v==0);
+
+    // A small command normal to four parallel wheels cannot build stored lateral force.
+    const float lateral[]={0,.15f,0};
+    for(int j=0;j<1000;++j) c.UpdateDrive(lateral,angle,zero,tgt,fb,amps,2.5f);
+    assert(near(c.integral[1],0,1e-6f));
+    for (float v:amps) assert(near(v,0,.00001f));
+    // With no yaw arm even during translation, the yaw integrator cannot wind up.
+    constexpr float pi=3.14159265359f;
+    const float radial[]={pi/4,-pi/4,-3*pi/4,3*pi/4}, weak[]={1,0,.3f};
+    for(int j=0;j<1000;++j) c.UpdateDrive(weak,radial,zero,tgt,fb,amps,2.5f);
+    assert(near(c.integral[2],0,1e-6f));
+    for (float v:c.rotation_amps) assert(near(v,0,.00001f));
+
+    // Derivative uses measurements, with no command kick. A timing gap discards stale history.
+    c.Reset();
+    c.body_ki[0]=c.body_kp[0]=0;
+    c.body_kd[0]=1;
+    c.UpdateDrive(forward,angle,zero,tgt,fb,amps,1.25f);
+    const float fast[]={2,0,0};
+    c.UpdateDrive(fast,angle,zero,tgt,fb,amps,1.25f);
+    assert(c.body_force[0]==0);
+    c.UpdateDrive(fast,angle,measured,tgt,fb,amps,1.25f);
+    assert(c.body_force[0]<0);
+    c.UpdateDrive(fast,angle,zero,tgt,fb,amps,1.25f,false,.05f);
+    assert(c.body_force[0]==0);
+    // No extra current when neither feedback loop requests any.
+    C off;
+    for(float &k:off.body_kp) k=0;
+    for(float &k:off.body_ki) k=0;
+    for(float &k:off.wheel_kp) k=0;
+    off.UpdateDrive(weak,angle,measured,tgt,fb,amps,2.5f);
+    for(float v:amps) assert(v==0);
+    for(float v:off.priority_amps) assert(v==0);
+    // The diagnostic no-power-limit branch still respects the per-motor current limit.
+    C bounded;
+    bounded.UpdateDrive(fast,angle,zero,tgt,fb,amps,2.5f,true);
+    assert(bounded.output_scale<1.f);
+    for(float v:amps) assert(std::fabs(v)<=C::MAX_CURRENT+.00001f);
+}
+
 int main() {
+    check_body_pid();
     constexpr float kPi = 3.14159265358979323846f;
     SwerveForceControl controller;
     float angles[4] = {}, speeds[4] = {}, velocity[3] = {}, target_angle[4] = {}, target_speed[4] = {};

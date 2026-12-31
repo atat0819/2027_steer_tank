@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from run_swerve_tests import CXX
 
 root = Path(__file__).resolve().parents[1]
 source = (root / "RtosTask/can_send_task.cpp").read_text(encoding="utf-8")
@@ -88,7 +89,7 @@ with tempfile.TemporaryDirectory() as tmp:
     cpp = Path(tmp)/"ramp.cpp"
     exe = cpp.with_suffix(".exe")
     cpp.write_text(host, encoding="utf-8")
-    subprocess.run(["g++", "-std=c++17", "-I", root.as_posix(), cpp.as_posix(),
+    subprocess.run([*CXX, "-std=c++17", "-I", root.as_posix(), cpp.as_posix(),
                     (root/"user/core/Alg/PID/pid.cpp").as_posix(),
                     (root/"user/core/Alg/UtilityFunction/SlopPlanning.cpp").as_posix(), "-o", exe.as_posix()], check=True)
     subprocess.run([exe.as_posix()], check=True)

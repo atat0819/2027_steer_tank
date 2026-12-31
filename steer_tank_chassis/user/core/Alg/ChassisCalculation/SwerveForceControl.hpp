@@ -22,8 +22,8 @@ public:
     static constexpr float MAX_CURRENT = 20.0f;
     static constexpr float CONTROL_PERIOD = 0.001f;
 
-    // 四轮独立速度环，直接输出电流，比例增益单位为 A/(轮端 rad/s)。
-    float wheel_kp[4] = {1.3f, 1.3f, 1.3f, 1.3f};
+    // 轮端局部速度环。原 1.3 的斜率约一半交给车体环，锁舵制动保持原斜率。
+    float wheel_kp[4] = {0.65f, 0.65f, 0.65f, 0.65f};
     float wheel_kd[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     // 轮端柔性死区宽度（rad/s），<=0 时关闭。
     float wheel_soft_zone = 0.55f;
@@ -36,21 +36,25 @@ public:
     float wheel_target_speed[4] = {};
     float wheel_error[4] = {};
     float wheel_current[4] = {};
-    float yaw_correction_amps[4] = {};
-    static constexpr float YAW_RATE_KP = 0.5f;
-    static constexpr float MAX_YAW_CORRECTION_RAD_S = 0.15f;
+    // 车体速度 PID。X/Y 误差 m/s、输出 N，偏航误差 rad/s、输出 N·m。
+    // 积分量已乘 Ki 和时间。D 对反馈微分，默认关闭。
+    float body_kp[3] = {300.0f, 300.0f, 12.0f};
+    float body_ki[3] = {40.0f, 40.0f, 18.0f};
+    float body_kd[3] = {};
+    float integral_limit[3] = {8.0f, 8.0f, 1.2f};
+    float body_target[3] = {}, body_error[3] = {}, integral[3] = {}, body_force[3] = {};
+    static constexpr float MAX_FORCE_N = 140.0f;
+    static constexpr float MAX_MOMENT_NM = 9.0f;
+    static constexpr float MAX_TRANSLATION_FF_A = 8.0f;
+    static constexpr float MAX_ROTATION_FF_A = 3.0f;
 
-    float YawRateCorrection(const float cmd[3], float measured_wz, float max_wz) const
-    {
-        // Keep zero-speed steering lock and braking independent of wheel-speed noise.
-        const float max_speed = std::hypot(cmd[0], cmd[1]) + radius_ * std::fabs(cmd[2]);
-        if (max_speed <= steer_lock_wheel_speed * WHEEL_RADIUS) return 0.0f;
-        const float delta = std::clamp(YAW_RATE_KP * (cmd[2] - measured_wz),
-                                       -MAX_YAW_CORRECTION_RAD_S, MAX_YAW_CORRECTION_RAD_S);
-        return std::clamp(cmd[2] + delta, -max_wz, max_wz) - cmd[2];
-    }
-
+    // 逻辑轮方向，转子电流 A。优先量是总请求的一部分，仅用于功率分配。
+    float translation_amps[4] = {}, rotation_amps[4] = {};
+    float priority_amps[4] = {};
+    float torque_feedforward[4] = {}; // 轮端 N·m
+    float yaw_output_scale = 1.0f;
     float output_scale = 1.0f;
+    float turn_translation_scale = 1.0f;
     bool steer_locked[4] = {false, false, false, false};
 
     SwerveForceControl()
@@ -58,6 +62,34 @@ public:
           ik_(radius_, WHEEL_RADIUS, azimuth_, zero_),
           fk_(radius_, WHEEL_RADIUS, azimuth_, zero_),
           id_(radius_, WHEEL_RADIUS, azimuth_, zero_) {}
+
+    // 对称四轮中最快一轮满足 |v_i|² = a*s² + 2*b*s + (r*wz)²。
+    // 保留转速，等比调整平移。仅限制因转向产生的速度变化，松开方向键仍立即归零。
+    void PlanTurnTranslation(float target[3], bool turning, float wheel_speed_m_s, float step_m_s)
+    {
+        const float x = std::fabs(target[0]), y = std::fabs(target[1]);
+        const float peak = std::max(x, y);
+        if (peak == 0.0f)
+        {
+            turn_translation_scale = 1.0f;
+            return;
+        }
+
+        float scale = 1.0f;
+        if (turning)
+        {
+            const float w = std::fabs(target[2]);
+            const float a = x*x + y*y;
+            const float b = w * (HALF_WIDTH*x + HALF_LENGTH*y);
+            const float d = wheel_speed_m_s*wheel_speed_m_s - radius_*radius_*w*w;
+            if (d <= 0.0f) scale = 0.0f;
+            else if (a + 2.0f*b > d) scale = d / (std::sqrt(b*b + a*d) + b);
+        }
+        const float step = step_m_s / peak;
+        turn_translation_scale += std::clamp(scale - turn_translation_scale, -step, step);
+        target[0] *= turn_translation_scale;
+        target[1] *= turn_translation_scale;
+    }
 
     // C1 光滑柔性死区：切线斜率从 e=0 处的 min_scale 线性升至 |e|>=zone 处的 1.0，零相移无超调。
     static float ShapeError(float err, float zone, float min_scale)
@@ -109,17 +141,17 @@ public:
         }
     }
 
-    void ForwardKinematics(const float speed[4], const float angle[4], float velocity[3])
+    void ForwardKinematics(const float speed[4], const float angle[4], float velocity[3],
+                           const float *reference = nullptr, float *projected = nullptr)
     {
         for (int i = 0; i < 4; ++i) fk_.Set_current_steer_angles(angle[i], i);
-        fk_.OmniForKinematics(speed[0], speed[1], speed[2], speed[3]);
+        fk_.OmniForKinematics(speed[0], speed[1], speed[2], speed[3], reference, projected);
         velocity[0] = fk_.GetChassisVx();
         velocity[1] = fk_.GetChassisVy();
         velocity[2] = fk_.GetChassisVw();
     }
 
-    // 最小/最大特征值比低于此值时启用等权 DLS，接近平行时阻尼最大。
-    static constexpr double DLS_RATIO = 1e-3;
+    static constexpr double DLS_RATIO = WheelMath::SWERVE_DAMPING_RATIO;
 
     // 逆动力学分配：[Fx,Fy,Mz]（N、N、N*m）按当前舵角 -> 四轮轮端扭矩（N*m）。
     void AllocateTorque(const float body_force[3], const float angle[4], float wheel_torque_out[4],
@@ -134,53 +166,74 @@ public:
     void AllocateForce(const float body_force[3], const float angle[4],
                        float translation[4], float rotation[4])
     {
-        const float trans_force[3] = {body_force[0], body_force[1], 0.0f};
-        const float rot_force[3] = {0.0f, 0.0f, body_force[2]};
-        float trans_torque[4] = {}, rot_torque[4] = {};
-        AllocateTorque(trans_force, angle, trans_torque);
-        AllocateTorque(rot_force, angle, rot_torque);
-        for (int i = 0; i < 4; ++i)
-        {
-            translation[i] = trans_torque[i] / WHEEL_TORQUE_PER_AMP;
-            rotation[i] = rot_torque[i] / WHEEL_TORQUE_PER_AMP;
-        }
+        String_ID::Allocation map;
+        BuildMap(angle, nullptr, map);
+        SplitForce(map, body_force, translation, rotation);
     }
 
-    // 当前/目标舵角（rad），目标/实测轮速（rad/s），输出按逻辑轮序排列的电流（A）。
+    // 独立轮速反馈，保留低速锁舵和余弦投影。整车控制由 UpdateDrive 调用。
     void Update(const float angle[4], const float target_angle[4],
                 const float ik_wheel_speed[4], const float wheel_speed[4],
-                float current_out_amps[4], bool limit_current = false, float yaw_delta = 0.0f)
+                float current_out_amps[4], bool limit_current = false)
     {
-        float peak_current = MAX_CURRENT;
         for (unsigned i = 0; i < 4; ++i)
         {
-            // 舵角余弦投影：避免舵向尚未转到位时驱动轮按目标全速向侧向硬顶。
-            const float steer_cos = std::max(0.0f, std::cos(target_angle[i] - angle[i]));
-            wheel_target_speed[i] = ik_wheel_speed[i] * steer_cos;
+            const float c = std::max(0.0f, std::cos(target_angle[i] - angle[i]));
+            wheel_target_speed[i] = ik_wheel_speed[i] * c;
+            const float err = wheel_target_speed[i] - wheel_speed[i];
+            const float delta = has_previous_error_ ? err - previous_wheel_error_[i] : 0.0f;
+            wheel_error[i] = previous_wheel_error_[i] = err;
+            const float kp = steer_locked[i] ? 2.0f * wheel_kp[i] : wheel_kp[i];
+            wheel_current[i] = kp * ShapeError(err, wheel_soft_zone, soft_min_scale) + wheel_kd[i] * delta;
+            current_out_amps[i] = wheel_current[i];
 
-            const float w_err = wheel_target_speed[i] - wheel_speed[i];
-            const float dw_err = has_previous_error_ ? (w_err - previous_wheel_error_[i]) : 0.0f;
-            wheel_error[i] = previous_wheel_error_[i] = w_err;
-            wheel_current[i] = wheel_kp[i] * ShapeError(w_err, wheel_soft_zone, soft_min_scale) + wheel_kd[i] * dw_err;
-            // Project only the yaw increment onto the actual rolling axis. Keep
-            // wheel reversal signs and evaluate the same nonlinear P law twice.
-            yaw_correction_amps[i] = 0.0f;
-            if (yaw_delta != 0.0f && !steer_locked[i] && steer_cos > 0.0f)
-            {
-                const float dw = yaw_delta * radius_ * std::sin(angle[i] - azimuth_[i]) / WHEEL_RADIUS;
-                yaw_correction_amps[i] = wheel_kp[i] * (ShapeError(w_err, wheel_soft_zone, soft_min_scale)
-                    - ShapeError(w_err - dw, wheel_soft_zone, soft_min_scale));
-            }
-            peak_current = std::fmax(peak_current, std::fabs(wheel_current[i]));
+            // 单轮接近瞬时旋转中心时平滑退出力矩分配。锁舵的轮子只保留制动。
+            const float unlock = steer_lock_wheel_speed > 0.0f
+                ? std::clamp(std::fabs(ik_wheel_speed[i]) / steer_lock_wheel_speed - 1.0f, 0.0f, 1.0f)
+                : 1.0f;
+            weight_[i] = steer_locked[i] ? 0.0f : c * c * unlock;
         }
         has_previous_error_ = true;
+        output_scale = limit_current ? LimitPeak(current_out_amps, MAX_CURRENT) : 1.0f;
+    }
 
-        const float current_scale = limit_current ? (MAX_CURRENT / peak_current) : 1.0f;
-        for (unsigned i = 0; i < 4; ++i)
+    // 完整轮向路径。车体 PID 只产生力和力矩，不向舵角目标叠加轮速估计偏差。
+    void UpdateDrive(const float target[3], const float angle[4], const float speed[4],
+                     float target_angle[4], float feedback[3], float current[4],
+                     float priority_limit, bool limit_current = false, float dt = CONTROL_PERIOD)
+    {
+        if (!(dt > 0.0f && dt <= 0.005f))
         {
-            current_out_amps[i] = wheel_current[i] * current_scale;
+            ResetBody();
+            dt = CONTROL_PERIOD;
         }
-        output_scale = current_scale;
+        float ik_speed[4];
+        InverseKinematics(target, angle, target_angle, ik_speed);
+        Update(angle, target_angle, ik_speed, speed, current);
+        ForwardKinematics(speed, angle, feedback, wheel_target_speed, body_target);
+        if (steer_locked[0] && steer_locked[1] && steer_locked[2] && steer_locked[3])
+        {
+            ResetBody();
+        }
+        else
+        {
+            String_ID::Allocation map;
+            BuildMap(angle, weight_, map);
+            UpdateBody(target, feedback, map, dt);
+            SplitForce(map, body_force, translation_amps, rotation_amps);
+            const float t_scale = LimitPeak(translation_amps, MAX_TRANSLATION_FF_A);
+            const float r_scale = LimitPeak(rotation_amps, MAX_ROTATION_FF_A);
+            for (unsigned i = 0; i < 4; ++i)
+            {
+                const float ff = translation_amps[i] + rotation_amps[i];
+                torque_feedforward[i] = ff * WHEEL_TORQUE_PER_AMP;
+                current[i] += ff;
+            }
+            BuildYawPriority(map, current, priority_limit);
+            RollbackIntegral(t_scale, r_scale);
+        }
+        const float scale = limit_current ? LimitPeak(current, MAX_CURRENT) : 1.0f;
+        ApplyAllocationScale(scale, scale);
     }
 
     // 基于实时舵角将轮速环电流正交拆分为：平动(零偏航)、旋转(沿偏航力臂最小范数)、零空间协调三分量。
@@ -222,26 +275,155 @@ public:
         }
     }
 
-    void ApplyAllocationScale(float translation_scale, float rotation_scale)
+    // 功率环保留的可能只是部分偏航电流，按实际保留的力矩比例回退偏航积分。
+    void ApplyAllocationScale(float base_scale, float priority_scale)
     {
-        output_scale = std::min(translation_scale, rotation_scale);
+        output_scale = base_scale;
+        yaw_output_scale = base_scale + priority_fraction_ * (priority_scale - base_scale);
+        RollbackIntegral(output_scale, yaw_output_scale);
     }
 
     void Reset()
     {
+        ResetBody();
         for (unsigned i = 0; i < 4; ++i)
         {
             wheel_target_speed[i] = wheel_error[i] = previous_wheel_error_[i] = 0.0f;
-            wheel_current[i] = yaw_correction_amps[i] = 0.0f;
-            locked_steer_angle_[i] = 0.0f;
-            has_locked_steer_angle_[i] = false;
-            steer_locked[i] = false;
+            wheel_current[i] = locked_steer_angle_[i] = weight_[i] = 0.0f;
+            has_locked_steer_angle_[i] = steer_locked[i] = false;
         }
         has_previous_error_ = false;
-        output_scale = 1.0f;
+        turn_translation_scale = output_scale = yaw_output_scale = 1.0f;
     }
 
 private:
+    float weight_[4] = {};
+    float previous_integral_[3] = {}, previous_feedback_[3] = {}, previous_target_[3] = {};
+    float derivative_[3] = {};
+    float priority_fraction_ = 0.0f;
+    bool body_initialized_ = false;
+
+    void ResetBody()
+    {
+        for (unsigned j = 0; j < 3; ++j)
+        {
+            body_target[j] = body_error[j] = body_force[j] = integral[j] = previous_integral_[j] = 0.0f;
+            previous_feedback_[j] = previous_target_[j] = derivative_[j] = 0.0f;
+        }
+        for (unsigned i = 0; i < 4; ++i)
+            translation_amps[i] = rotation_amps[i] = priority_amps[i] = torque_feedforward[i] = 0.0f;
+        body_initialized_ = false;
+        priority_fraction_ = 0.0f;
+    }
+
+    static float LimitPeak(float amps[4], float limit)
+    {
+        float peak = 0.0f;
+        for (unsigned i = 0; i < 4; ++i) peak = std::max(peak, std::fabs(amps[i]));
+        if (peak <= limit) return 1.0f;
+        const float scale = limit / peak;
+        for (unsigned i = 0; i < 4; ++i) amps[i] *= scale;
+        return scale;
+    }
+
+    void BuildMap(const float angle[4], const float *weight, String_ID::Allocation &map)
+    {
+        for (int i = 0; i < 4; ++i) id_.Set_current_steer_angles(angle[i], i);
+        id_.BuildAllocation(map, weight, DLS_RATIO);
+    }
+
+    void SplitForce(const String_ID::Allocation &map, const float force[3],
+                    float translation[4], float rotation[4]) const
+    {
+        constexpr float to_amps = WHEEL_RADIUS / WHEEL_TORQUE_PER_AMP;
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            translation[i] = to_amps * (map.wheel[i][0] * force[0] + map.wheel[i][1] * force[1]);
+            rotation[i] = to_amps * map.wheel[i][2] * (force[2] / radius_);
+        }
+    }
+
+    void RollbackIntegral(float translation_scale, float rotation_scale)
+    {
+        for (unsigned j = 0; j < 3; ++j)
+        {
+            const float scale = j == 2 ? rotation_scale : translation_scale;
+            if (scale < 0.99999f && std::fabs(integral[j]) > std::fabs(previous_integral_[j]) &&
+                body_error[j] * body_force[j] > 0.0f)
+                integral[j] = previous_integral_[j];
+        }
+    }
+
+    void UpdateBody(const float target[3], const float feedback[3],
+                    const String_ID::Allocation &map, float dt)
+    {
+        const bool reorient = (previous_target_[0] != 0.0f || previous_target_[1] != 0.0f) &&
+            target[0] * previous_target_[0] + target[1] * previous_target_[1] <= 0.0f;
+        for (unsigned j = 0; j < 3; ++j)
+        {
+            if (reorient || (target[j] != previous_target_[j] && target[j] * previous_target_[j] <= 0.0f))
+                integral[j] = 0.0f;
+            body_error[j] = body_target[j] - feedback[j];
+            previous_integral_[j] = integral[j];
+            // 积分分离，只在接近目标时消除持续的负载偏差。
+            if (std::fabs(body_error[j]) < (j == 2 ? 0.45f : 0.35f))
+                integral[j] = std::clamp(integral[j] + body_ki[j] * body_error[j] * dt,
+                                         -integral_limit[j], integral_limit[j]);
+            const float slope = body_initialized_ ? (previous_feedback_[j] - feedback[j]) / dt : 0.0f;
+            derivative_[j] += dt / (0.010f + dt) * (slope - derivative_[j]);
+            body_force[j] = body_kp[j] * body_error[j] + integral[j] + body_kd[j] * derivative_[j];
+            previous_target_[j] = target[j];
+            previous_feedback_[j] = feedback[j];
+        }
+        body_initialized_ = true;
+        // XY 按同一倍率限幅，避免斜向指令改变方向。
+        const float norm = std::hypot(body_force[0], body_force[1]);
+        const float scale = norm > MAX_FORCE_N ? MAX_FORCE_N / norm : 1.0f;
+        body_force[0] *= scale;
+        body_force[1] *= scale;
+        const float moment = body_force[2];
+        body_force[2] = std::clamp(moment, -MAX_MOMENT_NM, MAX_MOMENT_NM);
+        RollbackIntegral(scale, body_force[2] == moment ? 1.0f : 0.0f);
+
+        // 未对齐或降秩时，用实际可分配的合力回退不可达分量，允许反向卸载。
+        const float request[3] = {body_force[0], body_force[1], body_force[2] / radius_};
+        for (unsigned j = 0; j < 3; ++j)
+        {
+            float delivered = 0.0f;
+            for (unsigned k = 0; k < 3; ++k) delivered += map.body[j][k] * request[k];
+            const float deficit = request[j] - delivered;
+            if (std::fabs(integral[j]) > std::fabs(previous_integral_[j]) &&
+                body_error[j] * deficit > 0.0f && std::fabs(deficit) > 0.02f * std::fabs(request[j]) + 0.001f)
+                integral[j] = previous_integral_[j];
+        }
+    }
+
+    // 从总请求中标出需要优先保留的偏航分量，不二次叠加。径向轮、锁舵轮、
+    // 正在跨越 ±90° 的轮子不靠除以小力臂来制造转矩。
+    void BuildYawPriority(const String_ID::Allocation &map, const float current[4], float limit)
+    {
+        float requested = 0.0f, reserved = 0.0f;
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            const float dw = radius_ * map.arm[i] * body_error[2] / WHEEL_RADIUS;
+            const float local = wheel_kp[i] * weight_[i] *
+                (ShapeError(wheel_error[i], wheel_soft_zone, soft_min_scale) -
+                 ShapeError(wheel_error[i] - dw, wheel_soft_zone, soft_min_scale));
+            priority_amps[i] = rotation_amps[i] + local;
+            requested += map.arm[i] * current[i];
+            reserved += map.arm[i] * priority_amps[i];
+        }
+        // 限制到原请求同向的净偏航力矩，避免平移与旋转抵消时单独放大一侧。
+        const float magnitude = std::fabs(reserved);
+        float scale = 0.0f;
+        if (requested * reserved > 0.0f && magnitude > 1.e-6f && limit > 0.0f)
+            scale = std::min(1.0f, std::fabs(requested) / magnitude);
+        for (float &amps : priority_amps) amps *= scale;
+        scale *= LimitPeak(priority_amps, std::max(0.0f, limit));
+        priority_fraction_ = std::fabs(requested) > 1.e-6f
+            ? std::min(1.0f, scale * magnitude / std::fabs(requested)) : 0.0f;
+    }
+
     float radius_;
     const float azimuth_[4] = {
         std::atan2(HALF_WIDTH, HALF_LENGTH),   // [0] 前左 (ID 1)

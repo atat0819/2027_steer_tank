@@ -51,6 +51,10 @@ namespace ChassisConfig
     constexpr float GYRO_CENTER_Y_MM = 232.92f; // 图传相对底盘中心的横向偏移（mm），左正右负，用于补偿纵向速度。
     // 键鼠平移启动斜坡：每周期增加的 m/s；1 ms 下对应 8 m/s²。
     constexpr float KEYBOARD_SPEED_RAMP_STEP = 0.008f;
+    // 普通键鼠边走边转。轮缘速度为规划参考值，电流只限制优先保留的部分。
+    constexpr float MOUSE_TURN_WHEEL_SPEED_M_S = 2.5f;
+    constexpr float MOUSE_TURN_PRIORITY_A = 2.5f; // 键鼠平移加转向的单轮偏航优先量上限。
+    constexpr float YAW_PRIORITY_A = 1.25f;       // 其余工况的单轮偏航优先量上限，含直行纠偏。
     // 双环 Kp 分两段线性变化：0～10° 从 MIN 到 MID，10～20° 从 MID 到 MAX。
     constexpr float STEER_KP_RANGE_RAD = 10.0f * DEG_TO_RAD; // 舵向角误差达到此值（rad）时，双环 Kp 的第一段插值结束。
     constexpr float STEER_ANGLE_KP_MIN = 16.0f; // 舵向角误差为零时的舵向角度环比例增益。

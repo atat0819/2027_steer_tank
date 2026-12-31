@@ -146,10 +146,29 @@ static void swerve()
         parallel.Set_current_steer_angles(i % 2 ? -0.007f : 0.007f, i);
     parallel.OmniInvDynamics(4, 1, 0, 1e-3);
     const double s = std::sin(0.007), c = std::cos(0.007);
-    const double lambda_sq = 4 * (1e-3 * c*c - s*s);
+    const double threshold = 4.e-3;
+    const double lambda_sq = threshold * std::pow(1.0 - 4*s*s/threshold, 2);
     for (int i = 0; i < 4; ++i)
-        near(parallel.GetMotorTorque(i), wheel_radius * (4*c / (4*c*c + lambda_sq)
+        near(parallel.GetMotorTorque(i), wheel_radius * (4*c / (4*c*c)
              + (i % 2 ? -s : s) / (4*s*s + lambda_sq)));
+    // Changing the weak-axis damping must leave the two strong directions alone.
+    const float almost_parallel[4] = {0.007f,-0.007f,0.007f,-0.007f};
+    parallel.OmniInvDynamics(4,1,2);
+    wrench(parallel,symmetric,almost_parallel,radius,wheel_radius,4,actual);
+    near(actual[0],4); near(actual[2],2);
+    near(actual[1],0,.001f);
+    // The full no-slip fit made pure left/right wheel-speed differences look half as large.
+    const float square[] = {PI_TEST/4,-PI_TEST/4,-3*PI_TEST/4,3*PI_TEST/4};
+    String_FK differential(radius,wheel_radius,square);
+    differential.OmniForKinematics(18,22,22,18);
+    near(differential.GetChassisVx(),1);
+    near(differential.GetChassisVy(),0);
+    near(differential.GetChassisVw(),.2f/(std::sqrt(2.f)*radius));
+    // All wheels on radii have zero moment arm. A yaw request cannot create wheel torque.
+    String_ID radial(radius,wheel_radius,square);
+    for (int i=0;i<4;++i) radial.Set_current_steer_angles(square[i],i);
+    radial.OmniInvDynamics(0,0,5);
+    for (int i=0;i<4;++i) near(radial.GetMotorTorque(i),0);
     // Both full-rank and nearly parallel directions must remain finite.
     for (int mode = 0; mode < 2; ++mode)
     {
