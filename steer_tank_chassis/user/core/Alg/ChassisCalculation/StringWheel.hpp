@@ -47,22 +47,48 @@ namespace Alg::CalculationBase
              * 根据已设置的四个轮子转速，计算底盘在三个自由度上的运动状态
              * 使用舵轮正向运动学公式
              */
-            void ForKinematics()
+            void ForKinematics(const float *reference = nullptr, float *projected = nullptr)
             {
-                double normal[3][3] = {}, rhs[3] = {}, velocity[3];
-                for (int i = 0; i < 4; i++)
+                // v = [vx, vy, R*wz]。J 沿实际滚动轴，N 为无侧滑的二维刚体速度拟合矩阵。
+                double normal[3][3] = {}, rolling[3][3] = {};
+                double measured_rhs[3] = {}, reference_rhs[3] = {};
+                for (int i = 0; i < 4; ++i)
                 {
-                    // 每轮速度满足 vx_i=vx-y_i*wz、vy_i=vy+x_i*wz；逐次重算，不沿用旧输出。
-                    const float angle = current_steer_angles[i] - Phase[i];
-                    const double row_x[3] = {1, 0, -sinf(Wheel_Azimuth[i])};
-                    const double row_y[3] = {0, 1, cosf(Wheel_Azimuth[i])};
-                    WheelMath::Accumulate(row_x, Get_w(i)*S*cosf(angle), normal, rhs);
-                    WheelMath::Accumulate(row_y, Get_w(i)*S*sinf(angle), normal, rhs);
+                    const float x = cosf(Wheel_Azimuth[i]), y = sinf(Wheel_Azimuth[i]);
+                    const double row_x[3] = {1, 0, -y}, row_y[3] = {0, 1, x};
+                    WheelMath::AddOuter(row_x, normal);
+                    WheelMath::AddOuter(row_y, normal);
+                    double row[3];
+                    WheelMath::Row(current_steer_angles[i] - Phase[i], x, y, 1.0f, row);
+                    WheelMath::Accumulate(row, Get_w(i) * S, rolling, measured_rhs);
+                    if (reference)
+                        for (int j = 0; j < 3; ++j) reference_rhs[j] += row[j] * (reference[i] * S);
                 }
-                WheelMath::Solve(normal, rhs, velocity);
-                ChassisVx = static_cast<float>(velocity[0]);
-                ChassisVy = static_cast<float>(velocity[1]);
-                ChassisVw = static_cast<float>(velocity[2] / R);
+                const WheelMath::SymmetricSolver prior(normal);
+                const WheelMath::SymmetricSolver fit(rolling, WheelMath::SWERVE_DAMPING_RATIO);
+                // 先求无侧滑估计 v0，再按编码器可观测程度修正 Jᵀ(u-Jv0)。
+                // 平行时仍然观测沿轮方向的速度和偏航，弱方向连续退回 v0。
+                auto estimate = [&](const double rhs[3], float velocity[3])
+                {
+                    double v0[3], residual[3], delta[3];
+                    prior.Apply(rhs, v0);
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        residual[j] = rhs[j];
+                        for (int k = 0; k < 3; ++k) residual[j] -= rolling[j][k] * v0[k];
+                    }
+                    fit.Apply(residual, delta);
+                    velocity[0] = static_cast<float>(v0[0] + delta[0]);
+                    velocity[1] = static_cast<float>(v0[1] + delta[1]);
+                    velocity[2] = static_cast<float>((v0[2] + delta[2]) / R);
+                };
+                float measured[3];
+                estimate(measured_rhs, measured);
+                ChassisVx = measured[0];
+                ChassisVy = measured[1];
+                ChassisVw = measured[2];
+                // 转舵期间，供 PID 使用的参考轮速与实测轮速必须经过同一个观测算子。
+                if (reference && projected) estimate(reference_rhs, projected);
             }
 
             /**
@@ -75,10 +101,11 @@ namespace Alg::CalculationBase
              * 先设置轮子转速，然后执行正向运动学计算
              * 必须先使用 void Set_current_steer_angles(float angle, int index) 获取舵向电机当前角度
              */            
-            void OmniForKinematics(float w0, float w1, float w2, float w3)
+            void OmniForKinematics(float w0, float w1, float w2, float w3,
+                                   const float *reference = nullptr, float *projected = nullptr)
             {
                 Set_w0w1w2w3(w0, w1, w2, w3);
-                ForKinematics();
+                ForKinematics(reference, projected);
             }
 
             /**
@@ -181,20 +208,58 @@ namespace Alg::CalculationBase
              * 根据已设置的底盘受力情况，计算每个轮子需要产生的扭矩
              * 使用舵轮逆向动力学公式
              */
-            void InverseDynamics(double dls_ratio = 0.0)
+            struct Allocation
             {
-                double rows[4][3], normal[3][3] = {}, allocation[3];
-                const double demand[3] = {GetFx(), GetFy(), GetTorque()/R};
-                for(int i = 0; i < 4; i++)
+                // [Fx, Fy, Mz/R] -> 四轮牵引力，及可实现的归一化车体力。
+                float wheel[4][3];
+                float body[3][3];
+                float arm[4]; // 有符号力臂 / R
+            };
+
+            // W 为轮向可用权重，K = W J (Jᵀ W J)⁺。三列共用一次分解。
+            void BuildAllocation(Allocation &map, const float *weight = nullptr,
+                                 double dls_ratio = WheelMath::SWERVE_DAMPING_RATIO) const
+            {
+                double rows[4][3], normal[3][3] = {}, availability = 0;
+                for (int i = 0; i < 4; ++i)
                 {
-                    WheelMath::Row(current_steer_angles[i] - Phase[i], R*cosf(Wheel_Azimuth[i]),
-                                   R*sinf(Wheel_Azimuth[i]), R, rows[i]);
-                    WheelMath::AddOuter(rows[i], normal);
+                    WheelMath::Row(current_steer_angles[i] - Phase[i], cosf(Wheel_Azimuth[i]),
+                                   sinf(Wheel_Azimuth[i]), 1.0f, rows[i]);
+                    map.arm[i] = static_cast<float>(rows[i][2]);
+                    const double w = weight ? weight[i] : 1.0;
+                    availability += 0.25 * w;
+                    for (int j = 0; j < 3; ++j)
+                        for (int k = 0; k < 3; ++k)
+                            normal[j][k] += w * rows[i][j] * rows[i][k];
                 }
-                WheelMath::Solve(normal, demand, allocation, dls_ratio);
-                for(int i = 0; i < 4; i++)
-                    MotorTorque[i] = static_cast<float>(S * (rows[i][0]*allocation[0] +
-                                                           rows[i][1]*allocation[1] + rows[i][2]*allocation[2]));
+                const WheelMath::SymmetricSolver solver(normal, dls_ratio);
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    double unit[3] = {}, solution[3];
+                    unit[axis] = availability; // 四轮均未对齐时，不靠加大电流补偿可用性下降。
+                    solver.Apply(unit, solution);
+                    for (int i = 0; i < 4; ++i)
+                    {
+                        double f = 0;
+                        for (int j = 0; j < 3; ++j) f += rows[i][j] * solution[j];
+                        map.wheel[i][axis] = static_cast<float>(f * (weight ? weight[i] : 1.0));
+                    }
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        double achieved = 0;
+                        for (int k = 0; k < 3; ++k) achieved += normal[j][k] * solution[k];
+                        map.body[j][axis] = static_cast<float>(achieved);
+                    }
+                }
+            }
+
+            void InverseDynamics(double dls_ratio = WheelMath::SWERVE_DAMPING_RATIO)
+            {
+                Allocation map;
+                BuildAllocation(map, nullptr, dls_ratio);
+                for (int i = 0; i < 4; ++i)
+                    MotorTorque[i] = S * (map.wheel[i][0] * GetFx() + map.wheel[i][1] * GetFy()
+                                        + map.wheel[i][2] * GetTorque() / R);
             }
 
             /**
@@ -206,7 +271,8 @@ namespace Alg::CalculationBase
              * 先设置底盘受力情况，然后执行逆向动力学计算
              * 使用前必须先调用 void Set_current_steer_angles(float angle, int index)
              */
-            void OmniInvDynamics(float fx, float fy, float torque, double dls_ratio = 0.0)
+            void OmniInvDynamics(float fx, float fy, float torque,
+                                 double dls_ratio = WheelMath::SWERVE_DAMPING_RATIO)
             {
                 Set_FxFyTor(fx, fy, torque);
                 InverseDynamics(dls_ratio);

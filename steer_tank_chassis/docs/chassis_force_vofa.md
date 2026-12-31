@@ -1,4 +1,6 @@
-# 四轮力控 VOFA 调试
+# 四轮力控 VOFA 调试（历史版本）
+
+当前舵轮固件使用 UART7 八通道，按 [舵轮实车调试与 VOFA 通道](swerve_mouse_turn.md) 操作。下文的 USB 通道、同步控制和旧参数仅供历史版本对照。
 
 收腿阶段使用固定前75%/后25%预算：仅有效双中键鼠下 `IMU && rear_retract_requested` 启用，同时关闭四轮P同步校正，当周期将 `sync_target_speed`、`sync_error`、`sync_current` 清零，保留车体力控。下一次B、V/C切换、退出双中或键盘失效后恢复同步及四轮统一限功率。分组时通道13和 `output_scale` 使用统一限流系数乘两组最小 eta，作为保守饱和指示，不代表四轮相同的电流缩放。每组实际倍率需分别读取 `chassis_front_power_ctrl`、`chassis_rear_power_ctrl` 的 eta。功率上限优先，不强行耗满预算；P同步的当前参数以源码为准。
 

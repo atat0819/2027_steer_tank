@@ -2,6 +2,7 @@
 from pathlib import Path
 import subprocess
 import tempfile
+from run_swerve_tests import CXX
 
 ROOT = Path(__file__).resolve().parents[1]
 task = (ROOT / "RtosTask/can_send_task.cpp").read_text(encoding="utf-8-sig")
@@ -89,9 +90,9 @@ void check_transfer_spin() {
     servo.Update(true,true,false,1001);
     assert(servo.Get_State()==TRANSFER_IMAGE_TARGET_HOLD);
     servo.Update(true,true,true,1001,true);
-    assert(servo.Get_Target_Angle()==90); // 自旋期间B被忽略。
+    assert(servo.Get_Target_Angle()==Class_Transfer_Image_FSM::TARGET_ANGLE_DEG); // 自旋期间B被忽略。
     servo.Update(true,true,true,1001,false);
-    assert(servo.Get_Target_Angle()==90); // 退出不补执行B。
+    assert(servo.Get_Target_Angle()==Class_Transfer_Image_FSM::TARGET_ANGLE_DEG); // 退出不补执行B。
     servo.Update(true,true,false,1001,false);
     servo.Update(true,true,true,1001,false);
     assert(servo.Get_Target_Angle()==0);
@@ -170,7 +171,7 @@ with tempfile.TemporaryDirectory(prefix="chassis-rotation-fsm-") as directory:
         '#pragma once\n#include <cstdint>\nuint32_t HAL_GetTick();\n', encoding="utf-8")
     cpp, exe = work / "test.cpp", work / "test.exe"
     cpp.write_text(harness, encoding="utf-8")
-    subprocess.run(["g++", "-std=c++17", "-I", work.as_posix(), "-I", ROOT.as_posix(),
+    subprocess.run([*CXX, "-std=c++17", "-I", work.as_posix(), "-I", ROOT.as_posix(),
                     "-I", (ROOT / "user/core").as_posix(), cpp.as_posix(),
                     (ROOT / "fsm/chassis_fsm.cpp").as_posix(),
                     (ROOT / "fsm/transfer_image_fsm.cpp").as_posix(),

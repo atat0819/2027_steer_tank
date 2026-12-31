@@ -94,8 +94,10 @@ Communication::SuperCapacitor supercap(500); // 500ms 超时阈值
 volatile uint16_t heat_42mm = 0;
 
 using Alg::CalculationBase::SwerveForceControl;
-// 3508 四轮独立速度环，带 C1 柔性死区。
+// 车体速度 PID、舵轮力矩前馈与四轮局部速度反馈。
 SwerveForceControl chassis_force;
+// Keil Watch 切换 UART7 的 8 路诊断。0 舵向标定，1 前向轮速，2 前向电流，3 车速，4 力控。
+volatile uint8_t chassis_vofa_page = 0;
 
 // 仅键鼠 vx/vy 启动限加速；遥控器直通，w 保持转向响应。
 // 1 ms 周期下 0.008 m/s ≈ 8 m/s²；下降步长 100 使减速/松键目标立即到位。
@@ -308,7 +310,7 @@ extern "C" void can_send_task(void *argument)
 /************************************************************************************** */
 /************************************************************************************** */
     fdcan1.register_rx_callback([](const HAL::FDCAN::Frame &frame) {
-        if (frame.id >= 0x201 && frame.id <= 0x204)
+        if (frame.id >= 0x201 && frame.id <= 0x204 && frame.dlc == 8 && !frame.is_extended_id && !frame.is_remote_frame)
         {
         // 这是底盘电机的数据，交给 chassis_motor 解析
             chassis_motor.Parse(frame);
@@ -370,9 +372,13 @@ bool was_force_control_active = false;
     //IMU的变量
     IMUData_t IMUData;           // IMU 数据结构体
 osDelay(500);
+    uint32_t previous_tick = HAL_GetTick() - 1U;
     for (;;)
     {
          const uint32_t now_tick = HAL_GetTick();
+         const uint32_t elapsed_ms = now_tick - previous_tick;
+         const float control_dt = elapsed_ms == 0U ? SwerveForceControl::CONTROL_PERIOD : elapsed_ms * 0.001f;
+         previous_tick = now_tick;
          RecoverFdcanBusOffIfNeeded(&hfdcan1);
          RecoverFdcanBusOffIfNeeded(&hfdcan2);
          float force_target[3] = {};
@@ -418,6 +424,7 @@ osDelay(500);
          supercap.updateOnlineStatus();
          // 舵轮几何统一为 X 前、Y 左；方向系数须实车确认。
          float steer_encoder_rad[4] = {};
+         float rotor_speed[4] = {};
          bool steer_feedback_valid[4] = {};
          bool wheel_feedback_valid = true;
          taskENTER_CRITICAL();
@@ -427,7 +434,8 @@ osDelay(500);
              const uint8_t steer_id = steer_motor_id[i];
              const bool drive_online = chassis_motor.isConnected(drive_id, drive_id);
              const bool steer_online = steer_motor.isConnected(steer_id, steer_id + 4);
-             current_speed_rads[i] = drive_direction[i] * chassis_motor.getVelocityRads(drive_id) / SwerveForceControl::REDUCTION_RATIO;
+             rotor_speed[i] = chassis_motor.getVelocityRads(drive_id);
+             current_speed_rads[i] = drive_direction[i] * rotor_speed[i] / SwerveForceControl::REDUCTION_RATIO;
              steer_encoder_rad[i] = steer_motor.getAngleRad(steer_id);
              steer_angle[i] = steer_direction[i] * (steer_encoder_rad[i] - steer_zero_rad[i]);
              steer_speed[i] = steer_direction[i] * steer_motor.getVelocityRads(steer_id);
@@ -553,8 +561,6 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
  else
  {
 /**************************************************************** */
-          // Use wheel FK yaw rate for feedback before steering IK.
-          chassis_force.ForwardKinematics(current_speed_rads, steer_angle, chassis_velocity_feedback);
           // 三轴目标独立限幅，直接使用 m/s、rad/s，不再乘旧操作倍率。
           vx_body = std::clamp(vx_body, -CHASSIS_MAX_VX_M_S, CHASSIS_MAX_VX_M_S);
           vy_body = std::clamp(vy_body, -MAX_VY_M_S, MAX_VY_M_S);
@@ -590,15 +596,19 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
           force_target[0] = std::clamp(vx_body, -CHASSIS_MAX_VX_M_S, CHASSIS_MAX_VX_M_S);
           force_target[1] = -std::clamp(vy_body, -MAX_VY_M_S, MAX_VY_M_S);
           force_target[2] = wz_cmd;
-          const float yaw_delta = chassis_force.YawRateCorrection(
-              force_target, chassis_velocity_feedback[2], max_wz_rad_s);
-          force_target[2] += yaw_delta;
+          const bool mouse_mode = chassis_fsm.Get_Mode() == CHASSIS_MOUSE_ROTATE;
+          const bool translating = force_target[0] != 0.0f || force_target[1] != 0.0f;
+          const bool moving_turn = mouse_mode && wz_cmd != 0.0f && translating;
+          // 偏航误差只进车体力矩环。纯平移时，四轮的目标滚动方向始终由平移指令决定。
+          if (mouse_mode)
+              chassis_force.PlanTurnTranslation(force_target, moving_turn,
+                                                MOUSE_TURN_WHEEL_SPEED_M_S, KEYBOARD_SPEED_RAMP_STEP);
           chassis_fsm.Apply_Gyro_Offset(force_target);
-          float yaw_correction[4] = {};
-          float ik_wheel_speed[4] = {}, wheel_amps[4] = {};
-          chassis_force.InverseKinematics(force_target, steer_angle, steer_target, ik_wheel_speed);
-          chassis_force.Update(steer_angle, steer_target,
-                               ik_wheel_speed, current_speed_rads, wheel_amps, !CHASSIS_POWER_LIMIT_ENABLED, yaw_delta);
+          float priority_amps[4] = {}, wheel_amps[4] = {};
+          chassis_force.UpdateDrive(force_target, steer_angle, current_speed_rads, steer_target,
+                                    chassis_velocity_feedback, wheel_amps,
+                                    moving_turn ? MOUSE_TURN_PRIORITY_A : YAW_PRIORITY_A,
+                                    !CHASSIS_POWER_LIMIT_ENABLED, control_dt);
           for (int i = 0; i < 4; ++i)
           {
               const float angle_error = steer_target[i] - steer_angle[i];
@@ -631,7 +641,7 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
 /************************************************************************************************************** */
               motor_target_speed[i] = chassis_force.wheel_target_speed[i];
               wheel_amps[i] *= drive_direction[i];
-              yaw_correction[i] = drive_direction[i] * chassis_force.yaw_correction_amps[i];
+              priority_amps[i] = drive_direction[i] * chassis_force.priority_amps[i];
               motor_output[i] = wheel_amps[i] * SwerveForceControl::RAW_PER_AMP;
           }
           force_control_active = true;
@@ -639,6 +649,7 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
 		memcpy(motor_output_pre, motor_output, sizeof(motor_output_pre));
 
 	// ========== 底盘功率控制 (衰减电流法) ==========
+        float PowerMax = 1.e30f; // 关闭功率限制时仍执行单轮电流限幅和 CAN 量化。
 	if (CHASSIS_POWER_LIMIT_ENABLED)
 	{
 	    // 1. 策略层: 数据源仲裁 (裁判系统 / 超电 在线判断)
@@ -672,55 +683,22 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
              keyboard_cmd.valid && keyboard_cmd.shift_pressed,
 	        false               // isPower (充电模式暂未实现)
 	    );
-	    float PowerMax = energy_ring.GetPowerMax();
+	    PowerMax = energy_ring.GetPowerMax();
 
-            float V[4];
-            for (int i = 0; i < 4; ++i)
-                V[i] = chassis_motor.getVelocityRads(drive_motor_id[i]);
+            // 和速度环复用本拍采样，保留真实转子符号和减速比。
             chassis_power_allocator.Allocate(
-                wheel_amps, V, poly_coeffs,
-                PowerMax, SwerveForceControl::MAX_CURRENT, yaw_delta != 0.0f ? yaw_correction : nullptr);
+                wheel_amps, rotor_speed, poly_coeffs,
+                PowerMax, SwerveForceControl::MAX_CURRENT, priority_amps);
             for (unsigned i = 0; i < 4; ++i)
                 motor_output[i] = chassis_power_allocator.current[i] * SwerveForceControl::RAW_PER_AMP;
-            chassis_force.output_scale = chassis_power_allocator.scale;
+            chassis_force.ApplyAllocationScale(chassis_power_allocator.scale, chassis_power_allocator.correction_scale);
         }
-        else
-        {
-            for (int i = 0; i < 4; ++i)
-                motor_output[i] = std::clamp(motor_output[i], -16384.0f, 16384.0f);
-        }
-	// ========== 功率控制结束 ==========
-		// 用衰减后的电流重算功率，用于VOFA对比预测功率 vs 衰减后实际功率
-		float post_power = 0.0f;   // 局部变量, 每周期清零再累加 (勿改全局, 否则跨周期累积)
-		for (int i = 0; i < 4; i++) {
-		    float I_post = motor_output[i] * (20.0f / 16384.0f);
-		    float w = chassis_motor.getVelocityRads(drive_motor_id[i]);
-		    post_power += poly_coeffs[0] + poly_coeffs[1]*I_post + poly_coeffs[2]*fabsf(w)
-		                + poly_coeffs[3]*I_post*w + poly_coeffs[4]*I_post*I_post + poly_coeffs[5]*w*w;
-		}
-		chassis_power_pred = post_power;   // 保存预测功率到全局变量 (赋值, 非累加!)
-		// post_power += -3.0f * poly_coeffs[0]; // 新系数已无偏, 不再修正
-
-            for (int i = 0; i < 4; i++) {
-    // motor_target_speed[i] = ik.GetMotor(i);
-     //motor_output[i] = motor_pid[i].UpDate(motor_target_speed[i], current_speed_rads[i]);
-     chassis_motor.setCAN((int16_t)motor_output[i], drive_motor_id[i]);
+        chassis_power_pred = ALG::PowerControl::ChassisPowerAllocator::QuantizeCommands(
+            motor_output, rotor_speed, poly_coeffs, SwerveForceControl::RAW_PER_AMP,
+            SwerveForceControl::MAX_CURRENT, PowerMax);
+        for (int i = 0; i < 4; ++i)
+            chassis_motor.setCAN((int16_t)motor_output[i], drive_motor_id[i]);
  }
-//		chassis_motor.setCAN((int16_t)motor_output[0],  1);
-// 		chassis_motor.setCAN((int16_t)motor_output[1],  2);
-//		chassis_motor.setCAN((int16_t)motor_output[2],  3);
-//		chassis_motor.setCAN((int16_t)motor_output[3],  4);
-
- 
-
-
-           
- }
-        
-
-
-
-       
     }
         // 闭环计算保持 1 kHz，底盘驱动与舵向 CAN 报文 2 分频为 500 Hz 发送；切入停机/故障首拍立即发送清零帧。
         const bool send_can_now = ((can_tx_div++ & 1U) == 0U) || (!force_control_active && was_force_control_active);
@@ -739,17 +717,47 @@ if (chassis_fsm.Get_Mode() == CHASSIS_STOP)
             ext_power_heat_data_0x0201.robot_id
         );
 
-        // UART7 JustFloat: CH0-3 configured zeros, CH4-7 raw encoder angles (degrees, FL/FR/RR/RL).
-        vofa_send(
-            steer_zero_rad[0] / DEG_TO_RAD,
-            steer_zero_rad[1] / DEG_TO_RAD,
-            steer_zero_rad[2] / DEG_TO_RAD,
-            steer_zero_rad[3] / DEG_TO_RAD,
-            steer_feedback_valid[0] ? steer_encoder_rad[0] / DEG_TO_RAD : 0.0f,
-            steer_feedback_valid[1] ? steer_encoder_rad[1] / DEG_TO_RAD : 0.0f,
-            steer_feedback_valid[2] ? steer_encoder_rad[2] / DEG_TO_RAD : 0.0f,
-            steer_feedback_valid[3] ? steer_encoder_rad[3] / DEG_TO_RAD : 0.0f
-        );
+        // UART7 JustFloat，前左、前右、后右、后左。直行诊断按车体 X 轴投影，兼容翻轮。
+        const uint8_t page = chassis_vofa_page;
+        float channels[8] = {};
+        for (unsigned i = 0; i < 4; ++i)
+        {
+            if (page == 1 || page == 2)
+            {
+                if (!force_control_active) continue;
+                const float forward = cosf(steer_angle[i]);
+                if (page == 1)
+                {
+                    channels[i] = motor_target_speed[i] * forward * SwerveForceControl::WHEEL_RADIUS;
+                    channels[i+4] = current_speed_rads[i] * forward * SwerveForceControl::WHEEL_RADIUS;
+                }
+                else
+                {
+                    const float factor = drive_direction[i] * forward / SwerveForceControl::RAW_PER_AMP;
+                    channels[i] = motor_output_pre[i] * factor;
+                    channels[i+4] = motor_output[i] * factor;
+                }
+            }
+            else
+            {
+                channels[i] = steer_zero_rad[i] / DEG_TO_RAD;
+                channels[i+4] = steer_feedback_valid[i] ? steer_encoder_rad[i] / DEG_TO_RAD : 0.0f;
+            }
+        }
+        if (page == 3 || page == 4)
+        {
+            for (unsigned j = 0; j < 3; ++j)
+            {
+                channels[2*j] = !force_control_active ? 0.0f :
+                    (page == 3 ? chassis_force.body_target[j] : chassis_force.body_force[j]);
+                channels[2*j+1] = !force_control_active ? 0.0f :
+                    (page == 3 ? chassis_velocity_feedback[j] : chassis_force.integral[j]);
+            }
+            channels[6] = force_control_active ? chassis_force.output_scale : 0.0f;
+            channels[7] = force_control_active ? chassis_force.yaw_output_scale : 0.0f;
+        }
+        vofa_send(channels[0], channels[1], channels[2], channels[3],
+                  channels[4], channels[5], channels[6], channels[7]);
 
         supercap.sendToSuperCap(
             (float)ext_power_heat_data_0x0201.chassis_power_limit,   // 等级功率 (W)
