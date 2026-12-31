@@ -42,9 +42,9 @@ namespace ChassisConfig
     // 完成零位、方向和控制参数标定后才允许开启八电机输出。
     constexpr bool SWERVE_CALIBRATED = true;
 
-    constexpr float CHASSIS_MAX_VX_M_S = 3.8f; // 前后速度上限，m/s
-    constexpr float MAX_VY_M_S = 3.8f;          // 左右速度上限，m/s
-    constexpr float MAX_WZ_RAD_S = 4.0f;        // 普通转向角速度上限，rad/s
+    constexpr float CHASSIS_MAX_VX_M_S = 2.5f; // 前后速度上限，m/s
+    constexpr float MAX_VY_M_S = 2.5f;          // 左右速度上限，m/s
+    constexpr float MAX_WZ_RAD_S = 2.5f;        // 普通转向角速度上限，rad/s
     constexpr float GYRO_SPIN_WZ_RAD_S = 4.0f;  // 自旋角速度，rad/s
     // 图传旋转中心相对底盘中心的位置，mm，前 X、左 Y。
     constexpr float GYRO_CENTER_X_MM = -60.88f; // 图传相对底盘中心的纵向偏移（mm），前正后负，用于补偿横向速度。
